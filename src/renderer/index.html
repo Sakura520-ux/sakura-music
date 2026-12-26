@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-theme="dark" data-stage-style="fluid">
+<html lang="zh-CN" data-theme="dark" data-stage-style="mono">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -8,6 +8,12 @@
 </head>
 <body>
   <div id="app" class="app">
+    <!-- 自定义原画 4K 静态图片 / 动态视频壁纸层（零压缩硬件解码直出） -->
+    <div id="custom-wallpaper-layer" class="custom-wallpaper-layer hidden" aria-hidden="true">
+      <img id="custom-wp-img" class="custom-wp-media hidden" alt="" />
+      <video id="custom-wp-video" class="custom-wp-media hidden" autoplay loop muted playsinline preload="auto"></video>
+      <div id="custom-wp-scrim" class="custom-wp-scrim"></div>
+    </div>
     <!-- 左侧极简导航栏 -->
     <aside class="sidebar">
       <div class="sidebar-brand">
@@ -426,14 +432,42 @@
               <div class="settings-row">
                 <div class="settings-info">
                   <strong>播放页风格</strong>
-                  <span>全屏听歌界面氛围与视觉呈现</span>
+                  <span>纯粹极简黑白视觉呈现，零卡顿满帧运行</span>
                 </div>
                 <div class="seg-group">
-                  <button class="seg-btn active" data-stage-pick="fluid">流光流体</button>
-                  <button class="seg-btn" data-stage-pick="sakura">落樱微风</button>
-                  <button class="seg-btn" data-stage-pick="rain">胶片雨夜</button>
-                  <button class="seg-btn" data-stage-pick="vinyl">黑胶留声</button>
-                  <button class="seg-btn" data-stage-pick="aurora">极光律动</button>
+                  <button class="seg-btn active" data-stage-pick="mono">纯粹黑白</button>
+                  <button class="seg-btn" data-stage-pick="vinyl">黑白黑胶</button>
+                  <button class="seg-btn" data-stage-pick="lyrics">纯净大词</button>
+                </div>
+              </div>
+              <div class="settings-row">
+                <div class="settings-info">
+                  <strong>自定义壁纸（支持 4K 图片 / 动态视频）</strong>
+                  <span id="set-wp-status">未设置 · 默认纯粹黑白背景</span>
+                </div>
+                <div class="settings-ops" style="flex-wrap:wrap;">
+                  <button id="set-wp-img-btn" class="glass-btn mini-btn">上传图片</button>
+                  <button id="set-wp-vid-btn" class="glass-btn mini-btn">上传动态壁纸</button>
+                  <button id="set-wp-clear-btn" class="glass-btn mini-btn hidden">恢复默认</button>
+                </div>
+              </div>
+              <div id="set-wp-options" class="hidden">
+                <div class="settings-row">
+                  <div class="settings-info">
+                    <strong>壁纸显示范围</strong>
+                    <span>可仅用于全屏播放页，或设为全软件全局背景</span>
+                  </div>
+                  <div class="seg-group" id="set-wp-scope-group">
+                    <button class="seg-btn active" data-wp-scope="stage">仅播放页</button>
+                    <button class="seg-btn" data-wp-scope="global">全局背景</button>
+                  </div>
+                </div>
+                <div class="settings-row">
+                  <div class="settings-info">
+                    <strong>壁纸遮罩暗度</strong>
+                    <span id="set-wp-dim-label">32%（0% 为无遮挡原画 4K）</span>
+                  </div>
+                  <input id="set-wp-dim-slider" class="wp-dim-slider" type="range" min="0" max="80" step="2" value="32" />
                 </div>
               </div>
               <div class="settings-row desktop-only-row">
@@ -602,8 +636,8 @@
         </div>
 
         <div class="bar-right">
-          <button id="stage-style-toggle-btn" class="glass-btn pill-btn quality-trigger-btn" title="切换播放页氛围风格">
-            <span id="stage-style-label">流光流体</span>
+          <button id="stage-style-toggle-btn" class="glass-btn pill-btn quality-trigger-btn" title="切换播放页风格">
+            <span id="stage-style-label">纯粹黑白</span>
             <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="18 15 12 9 6 15"/></svg>
           </button>
           <button id="quality-toggle-btn" class="glass-btn pill-btn quality-trigger-btn" title="切换音质（立即生效）">
@@ -632,22 +666,15 @@
       </div>
     </footer>
 
-    <!-- 全屏沉浸氛围播放舞台（5 套独立电影级氛围风格） -->
+    <!-- 全屏沉浸播放舞台（纯粹极简黑白 / 自定义 4K 图片与动态视频壁纸，零卡顿无限制高刷） -->
     <div id="stage-overlay" class="stage-overlay hidden">
-      <div class="stage-backdrop" aria-hidden="true">
-        <div id="stage-bg-a" class="stage-bg-layer"></div>
-        <div id="stage-bg-b" class="stage-bg-layer"></div>
-        <canvas id="stage-ambient" class="stage-ambient-canvas"></canvas>
-        <div class="stage-vignette"></div>
-      </div>
-
       <!-- 手机端专属顶部精简栏（桌面端隐藏） -->
       <div class="mb-stage-topbar">
         <button id="mb-stage-close-btn" class="mb-stage-icon-btn" title="收起播放页">
           <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
         </button>
-        <button id="mb-stage-style-pill" class="mb-stage-style-pill" title="切换氛围风格">
-          <span id="mb-stage-style-name">流光流体</span>
+        <button id="mb-stage-style-pill" class="mb-stage-style-pill" title="切换播放风格">
+          <span id="mb-stage-style-name">纯粹黑白</span>
           <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="6 9 12 15 18 9"/></svg>
         </button>
         <button id="mb-stage-theme-btn" class="mb-stage-icon-btn" title="切换昼夜模式">
@@ -658,7 +685,6 @@
       <div class="stage-main">
         <div class="stage-left">
           <div id="disc-box" class="disc-box">
-            <div class="disc-glow" aria-hidden="true"></div>
             <div class="vinyl-platter" aria-hidden="true"></div>
             <div class="vinyl-stylus" aria-hidden="true">
               <span class="stylus-pivot"></span>
@@ -730,33 +756,27 @@
       </div>
     </div>
 
-    <!-- 顶层向上弹出播放页氛围风格菜单 -->
+    <!-- 顶层向上弹出极简播放页风格菜单 -->
     <div id="stage-style-popover" class="quality-popover style-popover hidden">
-      <div class="quality-pop-title">播放页氛围风格</div>
-      <button class="quality-opt style-opt" data-stage-pick="fluid">
-        <span class="style-swatch sw-fluid"></span>
-        <div class="style-opt-text"><strong>流光流体</strong><span>专辑取色 · 柔焦流动光晕</span></div>
-        <span class="q-check">✓</span>
-      </button>
-      <button class="quality-opt style-opt" data-stage-pick="sakura">
-        <span class="style-swatch sw-sakura"></span>
-        <div class="style-opt-text"><strong>落樱微风</strong><span>绯月夜樱 · 物理飘落花瓣</span></div>
-        <span class="q-check">✓</span>
-      </button>
-      <button class="quality-opt style-opt" data-stage-pick="rain">
-        <span class="style-swatch sw-rain"></span>
-        <div class="style-opt-text"><strong>胶片雨夜</strong><span>深夜窗雨 · 复古电影暗房</span></div>
+      <div class="quality-pop-title">播放页风格</div>
+      <button class="quality-opt style-opt" data-stage-pick="mono">
+        <span class="style-swatch sw-mono"></span>
+        <div class="style-opt-text"><strong>纯粹黑白</strong><span>极简高对比 · 满帧无干扰</span></div>
         <span class="q-check">✓</span>
       </button>
       <button class="quality-opt style-opt" data-stage-pick="vinyl">
         <span class="style-swatch sw-vinyl"></span>
-        <div class="style-opt-text"><strong>黑胶留声</strong><span>暖调聚光 · 精工唱盘落针</span></div>
+        <div class="style-opt-text"><strong>黑白黑胶</strong><span>精工唱盘 · 机械唱臂落针</span></div>
         <span class="q-check">✓</span>
       </button>
-      <button class="quality-opt style-opt" data-stage-pick="aurora">
-        <span class="style-swatch sw-aurora"></span>
-        <div class="style-opt-text"><strong>极光律动</strong><span>音频共振 · 剧场居中大词</span></div>
+      <button class="quality-opt style-opt" data-stage-pick="lyrics">
+        <span class="style-swatch sw-lyrics"></span>
+        <div class="style-opt-text"><strong>纯净大词</strong><span>隐藏封面 · 全屏居中大词</span></div>
         <span class="q-check">✓</span>
+      </button>
+      <button id="pop-custom-wp-btn" class="quality-opt style-opt">
+        <span class="style-swatch sw-custom"></span>
+        <div class="style-opt-text"><strong>自定义 4K 壁纸</strong><span>前往设置上传图片 / 动态壁纸</span></div>
       </button>
     </div>
 

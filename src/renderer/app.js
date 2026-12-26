@@ -6,11 +6,9 @@ const QUALITY_LABELS = {
 };
 
 const STAGE_STYLE_LABELS = {
-  fluid: "流光流体",
-  sakura: "落樱微风",
-  rain: "胶片雨夜",
-  vinyl: "黑胶留声",
-  aurora: "极光律动",
+  mono: "纯粹黑白",
+  vinyl: "黑白黑胶",
+  lyrics: "纯净大词",
 };
 
 const EQ_GAINS = {
@@ -40,12 +38,16 @@ const state = {
   playMode: "list",
   quality: "standard",
   theme: "dark",
-  stageStyle: "fluid",
+  stageStyle: "mono",
   eqPreset: "flat",
   playbackRate: 1,
   crossfade: true,
   autoResume: true,
   closeToTray: false,
+  wallpaperUrl: "",
+  wallpaperType: "",
+  wallpaperScope: "stage",
+  wallpaperDim: 0.32,
   sleepMode: "0",
   sleepEndAt: 0,
   volume: 0.85,
@@ -294,335 +296,84 @@ function ensureAudioGraph() {
   } catch (_) {}
 }
 
-// ==================== 动态氛围粒子 / 流体 / 极光 Canvas 引擎 ====================
-// 仅在全屏播放页展开且窗口可见时按需运行，收起后立即停止渲染，零后台耗电
-const ambientPools = {
-  sakura: [],
-  rainDrops: [],
-  rainBeads: [],
-  rainBokeh: [],
-  vinylDust: [],
-  auroraStars: [],
-};
-let ambientW = 0;
-let ambientH = 0;
-let ambientLastTs = 0;
-let ambientPhase = 0;
-let smoothBass = 0;
-
-function ensureAmbientPools(w, h) {
-  if (!w || !h) return;
-  if (!ambientPools.sakura.length) {
-    for (let i = 0; i < 38; i++) {
-      ambientPools.sakura.push({
-        x: Math.random() * w,
-        y: Math.random() * h,
-        size: 6 + Math.random() * 9,
-        vx: 14 + Math.random() * 24,
-        vy: 18 + Math.random() * 28,
-        rot: Math.random() * Math.PI * 2,
-        rotSpd: (Math.random() - 0.5) * 1.4,
-        swayPhase: Math.random() * Math.PI * 2,
-        swayAmp: 12 + Math.random() * 20,
-        flip: Math.random() * Math.PI * 2,
-        flipSpd: 0.8 + Math.random() * 1.4,
-        alpha: 0.35 + Math.random() * 0.5,
-      });
-    }
+// ==================== 自定义 4K 静态图片 / 动态视频壁纸管理（零卡顿硬件直出） ====================
+function syncWallpaperPlayback() {
+  const vid = document.getElementById("custom-wp-video");
+  if (!vid || state.wallpaperType !== "video" || !state.wallpaperUrl) return;
+  const stageOpen = !document.getElementById("stage-overlay")?.classList.contains("hidden");
+  const visible = !document.hidden && (state.wallpaperScope === "global" || stageOpen);
+  if (visible) {
+    if (vid.paused) vid.play().catch(() => {});
+  } else if (!vid.paused) {
+    vid.pause();
   }
-  if (!ambientPools.rainDrops.length) {
-    for (let i = 0; i < 68; i++) {
-      ambientPools.rainDrops.push({
-        x: Math.random() * w,
-        y: Math.random() * h,
-        len: 18 + Math.random() * 34,
-        spd: 380 + Math.random() * 340,
-        alpha: 0.1 + Math.random() * 0.22,
-      });
-    }
-    for (let i = 0; i < 16; i++) {
-      ambientPools.rainBeads.push({
-        x: Math.random() * w,
-        y: Math.random() * h,
-        r: 1.8 + Math.random() * 2.8,
-        spd: 8 + Math.random() * 24,
-        pauseT: Math.random() * 2,
-        alpha: 0.24 + Math.random() * 0.3,
-      });
-    }
-    for (let i = 0; i < 5; i++) {
-      ambientPools.rainBokeh.push({
-        x: (0.1 + Math.random() * 0.8) * w,
-        y: (0.12 + Math.random() * 0.72) * h,
-        r: 48 + Math.random() * 75,
-        warm: i % 2 === 0,
-        phase: Math.random() * Math.PI * 2,
-      });
-    }
-  }
-  if (!ambientPools.vinylDust.length) {
-    for (let i = 0; i < 30; i++) {
-      ambientPools.vinylDust.push({
-        x: Math.random() * w,
-        y: Math.random() * h,
-        r: 0.9 + Math.random() * 1.8,
-        vx: (Math.random() - 0.5) * 9,
-        vy: -4 - Math.random() * 10,
-        phase: Math.random() * Math.PI * 2,
-      });
-    }
-  }
-  if (!ambientPools.auroraStars.length) {
-    for (let i = 0; i < 46; i++) {
-      ambientPools.auroraStars.push({
-        x: Math.random() * w,
-        y: Math.random() * h * 0.78,
-        r: 0.7 + Math.random() * 1.5,
-        phase: Math.random() * Math.PI * 2,
-        spd: 0.8 + Math.random() * 1.6,
-      });
-    }
-  }
-}
-
-function shouldRunStageAmbient() {
-  const stageEl = document.getElementById("stage-overlay");
-  return Boolean(stageEl && !stageEl.classList.contains("hidden") && !document.hidden);
 }
 
 function syncStageWaveLoop() {
-  if (shouldRunStageAmbient()) {
-    if (!waveRafId) {
-      ambientLastTs = performance.now();
-      waveRafId = requestAnimationFrame(drawStageAmbient);
+  syncWallpaperPlayback();
+}
+
+function applyCustomWallpaper({ url, type, scope, dim, persist = false } = {}) {
+  if (typeof url === "string") state.wallpaperUrl = url;
+  if (typeof type === "string") state.wallpaperType = type;
+  if (scope === "stage" || scope === "global") state.wallpaperScope = scope;
+  if (typeof dim === "number" && !isNaN(dim)) state.wallpaperDim = Math.max(0, Math.min(0.8, dim));
+
+  const layer = document.getElementById("custom-wallpaper-layer");
+  const imgEl = document.getElementById("custom-wp-img");
+  const vidEl = document.getElementById("custom-wp-video");
+  const statusEl = document.getElementById("set-wp-status");
+  const clearBtn = document.getElementById("set-wp-clear-btn");
+  const optsBox = document.getElementById("set-wp-options");
+  const dimSlider = document.getElementById("set-wp-dim-slider");
+  const dimLabel = document.getElementById("set-wp-dim-label");
+
+  const hasWp = Boolean(state.wallpaperUrl && (state.wallpaperType === "image" || state.wallpaperType === "video"));
+  document.documentElement.classList.toggle("wp-global", hasWp && state.wallpaperScope === "global");
+  document.documentElement.classList.toggle("wp-stage", hasWp && state.wallpaperScope === "stage");
+  document.documentElement.style.setProperty("--wp-dim", String(state.wallpaperDim));
+
+  if (layer) layer.classList.toggle("hidden", !hasWp);
+  if (clearBtn) clearBtn.classList.toggle("hidden", !hasWp);
+  if (optsBox) optsBox.classList.toggle("hidden", !hasWp);
+
+  if (hasWp && state.wallpaperType === "image") {
+    if (vidEl) { vidEl.pause(); vidEl.removeAttribute("src"); vidEl.classList.add("hidden"); }
+    if (imgEl) {
+      if (imgEl.src !== state.wallpaperUrl) imgEl.src = state.wallpaperUrl;
+      imgEl.classList.remove("hidden");
     }
-  } else if (waveRafId) {
-    cancelAnimationFrame(waveRafId);
-    waveRafId = null;
+    if (statusEl) statusEl.textContent = "已启用自定义 4K 静态图片壁纸";
+  } else if (hasWp && state.wallpaperType === "video") {
+    if (imgEl) { imgEl.removeAttribute("src"); imgEl.classList.add("hidden"); }
+    if (vidEl) {
+      if (vidEl.src !== state.wallpaperUrl) {
+        vidEl.src = state.wallpaperUrl;
+        vidEl.load();
+      }
+      vidEl.classList.remove("hidden");
+      syncWallpaperPlayback();
+    }
+    if (statusEl) statusEl.textContent = "已启用自定义 4K 动态视频壁纸（硬件解码循环）";
+  } else {
+    if (imgEl) { imgEl.removeAttribute("src"); imgEl.classList.add("hidden"); }
+    if (vidEl) { vidEl.pause(); vidEl.removeAttribute("src"); vidEl.classList.add("hidden"); }
+    if (statusEl) statusEl.textContent = "未设置 · 默认纯粹黑白背景";
+  }
+
+  document.querySelectorAll("#set-wp-scope-group [data-wp-scope]").forEach((el) => {
+    el.classList.toggle("active", el.dataset.wpScope === state.wallpaperScope);
+  });
+  const pct = Math.round(state.wallpaperDim * 100);
+  if (dimSlider) dimSlider.value = String(pct);
+  if (dimLabel) dimLabel.textContent = `${pct}%（0% 为无遮挡原画 4K）`;
+
+  if (persist) {
+    window.api.saveState({ wallpaperScope: state.wallpaperScope, wallpaperDim: state.wallpaperDim });
   }
 }
 
-function drawStageAmbient(ts) {
-  waveRafId = null;
-  if (!shouldRunStageAmbient()) return;
-
-  const canvas = document.getElementById("stage-ambient");
-  if (!canvas) return;
-  const rect = canvas.getBoundingClientRect();
-  const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-  const targetW = Math.max(1, Math.round(rect.width * dpr));
-  const targetH = Math.max(1, Math.round(rect.height * dpr));
-  if (canvas.width !== targetW || canvas.height !== targetH) {
-    canvas.width = targetW;
-    canvas.height = targetH;
-  }
-  const w = rect.width;
-  const h = rect.height;
-  if (Math.abs(w - ambientW) > 60 || Math.abs(h - ambientH) > 60) {
-    ambientW = w;
-    ambientH = h;
-    for (const k of Object.keys(ambientPools)) ambientPools[k].length = 0;
-  }
-  ensureAmbientPools(w, h);
-
-  const dt = Math.min(0.05, Math.max(0.008, (ts - (ambientLastTs || ts)) / 1000));
-  ambientLastTs = ts;
-  ambientPhase += dt;
-
-  // 采样音频低频能量（未播放或静音时平缓衰减）
-  let rawBass = 0;
-  if (analyser && freqData && !audio.paused) {
-    analyser.getByteFrequencyData(freqData);
-    let sum = 0;
-    const bins = Math.min(14, freqData.length);
-    for (let i = 0; i < bins; i++) sum += freqData[i];
-    rawBass = sum / (bins * 255);
-  }
-  smoothBass += (rawBass - smoothBass) * Math.min(1, dt * 8);
-
-  const ctx = canvas.getContext("2d");
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, w, h);
-
-  const isLight = state.theme === "light";
-  const style = state.stageStyle;
-
-  if (style === "fluid") {
-    // 随低频呼吸游动的柔光雾团
-    const orbs = [
-      { cx: w * (0.28 + Math.sin(ambientPhase * 0.25) * 0.08), cy: h * (0.35 + Math.cos(ambientPhase * 0.2) * 0.08), r: Math.min(w, h) * (0.38 + smoothBass * 0.1), c: isLight ? "rgba(124,148,255,0.12)" : "rgba(255,255,255,0.09)" },
-      { cx: w * (0.74 + Math.cos(ambientPhase * 0.22) * 0.09), cy: h * (0.64 + Math.sin(ambientPhase * 0.27) * 0.09), r: Math.min(w, h) * (0.34 + smoothBass * 0.12), c: isLight ? "rgba(255,158,196,0.13)" : "rgba(180,210,255,0.08)" },
-    ];
-    for (const o of orbs) {
-      const g = ctx.createRadialGradient(o.cx, o.cy, 0, o.cx, o.cy, o.r);
-      g.addColorStop(0, o.c);
-      g.addColorStop(1, "rgba(0,0,0,0)");
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.arc(o.cx, o.cy, o.r, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  } else if (style === "sakura") {
-    // 物理飘落樱花花瓣
-    const wind = 1 + smoothBass * 0.7;
-    for (const p of ambientPools.sakura) {
-      p.swayPhase += dt * 1.4;
-      p.rot += p.rotSpd * dt;
-      p.flip += p.flipSpd * dt;
-      p.x += (p.vx * wind + Math.sin(p.swayPhase) * p.swayAmp) * dt;
-      p.y += p.vy * (0.9 + smoothBass * 0.25) * dt;
-      if (p.y > h + 24 || p.x > w + 32) {
-        p.x = Math.random() * (w + 140) - 140;
-        p.y = -18 - Math.random() * 40;
-      }
-      ctx.save();
-      ctx.translate(p.x, p.y);
-      ctx.rotate(p.rot);
-      const scaleY = 0.45 + 0.55 * Math.abs(Math.cos(p.flip));
-      ctx.scale(1, scaleY);
-      const s = p.size;
-      const g = ctx.createLinearGradient(-s, -s, s, s);
-      if (isLight) {
-        g.addColorStop(0, `rgba(244, 152, 184, ${p.alpha})`);
-        g.addColorStop(1, `rgba(255, 214, 228, ${p.alpha * 0.85})`);
-      } else {
-        g.addColorStop(0, `rgba(255, 214, 232, ${p.alpha})`);
-        g.addColorStop(1, `rgba(244, 143, 177, ${p.alpha * 0.65})`);
-      }
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.moveTo(0, -s * 0.75);
-      ctx.bezierCurveTo(s * 0.85, -s * 0.95, s * 1.05, s * 0.35, 0, s * 0.9);
-      ctx.bezierCurveTo(-s * 1.05, s * 0.35, -s * 0.85, -s * 0.95, 0, -s * 0.75);
-      ctx.fill();
-      ctx.restore();
-    }
-  } else if (style === "rain") {
-    // 远景失焦光斑
-    for (const bk of ambientPools.rainBokeh) {
-      const pulse = 0.75 + 0.25 * Math.sin(ambientPhase * 0.6 + bk.phase) + smoothBass * 0.22;
-      const g = ctx.createRadialGradient(bk.x, bk.y, 0, bk.x, bk.y, bk.r);
-      const col = bk.warm
-        ? isLight ? `rgba(218, 172, 126, ${0.1 * pulse})` : `rgba(226, 162, 96, ${0.09 * pulse})`
-        : isLight ? `rgba(128, 162, 194, ${0.1 * pulse})` : `rgba(88, 152, 206, ${0.1 * pulse})`;
-      g.addColorStop(0, col);
-      g.addColorStop(1, "rgba(0,0,0,0)");
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.arc(bk.x, bk.y, bk.r, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    // 斜落细雨丝
-    ctx.lineCap = "round";
-    ctx.lineWidth = 1;
-    for (const d of ambientPools.rainDrops) {
-      d.x -= d.spd * 0.16 * dt;
-      d.y += d.spd * dt;
-      if (d.y > h + 40 || d.x < -30) {
-        d.x = Math.random() * (w + 160);
-        d.y = -30 - Math.random() * 80;
-      }
-      ctx.strokeStyle = isLight
-        ? `rgba(74, 102, 128, ${d.alpha})`
-        : `rgba(198, 224, 246, ${d.alpha})`;
-      ctx.beginPath();
-      ctx.moveTo(d.x, d.y);
-      ctx.lineTo(d.x - d.len * 0.16, d.y + d.len);
-      ctx.stroke();
-    }
-    // 玻璃窗面慢滑水珠
-    for (const b of ambientPools.rainBeads) {
-      b.pauseT -= dt;
-      if (b.pauseT <= 0) {
-        b.y += b.spd * dt;
-        if (Math.random() < 0.015) b.pauseT = 0.6 + Math.random() * 1.4;
-      }
-      if (b.y > h + 16) {
-        b.y = -10;
-        b.x = Math.random() * w;
-      }
-      ctx.fillStyle = isLight
-        ? `rgba(96, 124, 150, ${b.alpha * 0.75})`
-        : `rgba(218, 236, 250, ${b.alpha})`;
-      ctx.beginPath();
-      ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  } else if (style === "vinyl") {
-    // 暖金暗房聚光束与空气浮尘
-    const beam = ctx.createRadialGradient(w * 0.26, 0, 10, w * 0.26, h * 0.45, Math.max(w, h) * 0.55);
-    beam.addColorStop(0, isLight ? `rgba(218, 178, 118, ${0.14 + smoothBass * 0.06})` : `rgba(232, 188, 122, ${0.12 + smoothBass * 0.08})`);
-    beam.addColorStop(1, "rgba(0,0,0,0)");
-    ctx.fillStyle = beam;
-    ctx.fillRect(0, 0, w, h);
-
-    for (const pt of ambientPools.vinylDust) {
-      pt.x += (pt.vx + Math.sin(ambientPhase * 0.7 + pt.phase) * 5) * dt;
-      pt.y += pt.vy * dt;
-      if (pt.y < -10) { pt.y = h + 8; pt.x = Math.random() * w; }
-      if (pt.x < -10) pt.x = w + 8;
-      if (pt.x > w + 10) pt.x = -8;
-      const a = (0.16 + 0.24 * (0.5 + 0.5 * Math.sin(ambientPhase * 1.4 + pt.phase))) * (1 + smoothBass * 0.6);
-      ctx.fillStyle = isLight ? `rgba(148, 114, 72, ${a})` : `rgba(246, 224, 182, ${a})`;
-      ctx.beginPath();
-      ctx.arc(pt.x, pt.y, pt.r, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  } else if (style === "aurora") {
-    // 极夜微闪星尘
-    for (const st of ambientPools.auroraStars) {
-      const tw = 0.25 + 0.75 * (0.5 + 0.5 * Math.sin(ambientPhase * st.spd + st.phase));
-      ctx.fillStyle = isLight
-        ? `rgba(74, 118, 168, ${tw * 0.28})`
-        : `rgba(226, 244, 255, ${tw * 0.55})`;
-      ctx.beginPath();
-      ctx.arc(st.x, st.y, st.r, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    // 三层音频共振极光丝绸帷幕
-    const ribbons = isLight
-      ? [
-          { yBase: 0.3, amp: 34, freq: 0.0042, spd: 0.45, c1: "rgba(56, 189, 178, 0.22)", c2: "rgba(99, 102, 241, 0.04)" },
-          { yBase: 0.46, amp: 42, freq: 0.0033, spd: -0.34, c1: "rgba(129, 140, 248, 0.2)", c2: "rgba(192, 132, 252, 0.03)" },
-          { yBase: 0.62, amp: 28, freq: 0.005, spd: 0.55, c1: "rgba(56, 189, 248, 0.16)", c2: "rgba(56, 189, 178, 0.02)" },
-        ]
-      : [
-          { yBase: 0.28, amp: 38, freq: 0.004, spd: 0.45, c1: "rgba(45, 212, 191, 0.26)", c2: "rgba(45, 212, 191, 0)" },
-          { yBase: 0.45, amp: 46, freq: 0.0032, spd: -0.36, c1: "rgba(129, 140, 248, 0.24)", c2: "rgba(129, 140, 248, 0)" },
-          { yBase: 0.6, amp: 34, freq: 0.0048, spd: 0.52, c1: "rgba(192, 132, 252, 0.2)", c2: "rgba(192, 132, 252, 0)" },
-        ];
-    const stepX = Math.max(18, Math.floor(w / 44));
-    for (let rIdx = 0; rIdx < ribbons.length; rIdx++) {
-      const rb = ribbons[rIdx];
-      const baseY = h * rb.yBase;
-      const bandH = h * (0.28 + smoothBass * 0.14);
-      const grad = ctx.createLinearGradient(0, baseY - bandH * 0.5, 0, baseY + bandH);
-      grad.addColorStop(0, "rgba(0,0,0,0)");
-      grad.addColorStop(0.38, rb.c1);
-      grad.addColorStop(1, rb.c2);
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.moveTo(0, h);
-      for (let x = 0; x <= w + stepX; x += stepX) {
-        const binIdx = freqData ? Math.min(freqData.length - 1, Math.floor((x / Math.max(1, w)) * 28) + rIdx * 4) : 0;
-        const spec = freqData && !audio.paused ? freqData[binIdx] / 255 : 0;
-        const y =
-          baseY +
-          Math.sin(x * rb.freq + ambientPhase * rb.spd + rIdx * 1.4) * (rb.amp + smoothBass * 32) +
-          Math.cos(x * rb.freq * 1.7 - ambientPhase * rb.spd * 0.8) * 14 -
-          spec * 44;
-        ctx.lineTo(x, y);
-      }
-      ctx.lineTo(w, h);
-      ctx.closePath();
-      ctx.fill();
-    }
-  }
-
-  waveRafId = requestAnimationFrame(drawStageAmbient);
-}
-
-document.addEventListener("visibilitychange", syncStageWaveLoop);
+document.addEventListener("visibilitychange", syncWallpaperPlayback);
 
 // 主题 / 舞台风格 / 均衡器
 function applyTheme(theme, persist = true) {
@@ -639,10 +390,10 @@ function applyTheme(theme, persist = true) {
 }
 
 function applyStageStyle(style, persist = true) {
-  const valid = ["fluid", "sakura", "rain", "vinyl", "aurora"];
-  state.stageStyle = valid.includes(style) ? style : "fluid";
+  const valid = ["mono", "vinyl", "lyrics"];
+  state.stageStyle = valid.includes(style) ? style : "mono";
   document.documentElement.setAttribute("data-stage-style", state.stageStyle);
-  const nameText = STAGE_STYLE_LABELS[state.stageStyle] || "流光流体";
+  const nameText = STAGE_STYLE_LABELS[state.stageStyle] || "纯粹黑白";
   const lbl = document.getElementById("stage-style-label");
   if (lbl) lbl.textContent = nameText;
   const mbLbl = document.getElementById("mb-stage-style-name");
@@ -650,7 +401,7 @@ function applyStageStyle(style, persist = true) {
   document.querySelectorAll("[data-stage-pick]").forEach((el) => {
     el.classList.toggle("active", el.dataset.stagePick === state.stageStyle);
   });
-  syncStageWaveLoop();
+  syncWallpaperPlayback();
   if (persist) window.api.saveState({ stageStyle: state.stageStyle });
 }
 
@@ -1067,33 +818,24 @@ function setPlayButtonState({ playing, loading }) {
   if (mbPause) mbPause.classList.toggle("hidden", !playing);
 }
 
-function syncStageBackdropArt(url) {
-  const bgA = document.getElementById("stage-bg-a");
-  const bgB = document.getElementById("stage-bg-b");
-  const glow = document.querySelector(".disc-glow");
-  if (url) {
-    const cssUrl = `url("${String(url).replace(/"/g, '\\"')}")`;
-    if (bgA) { bgA.style.backgroundImage = cssUrl; bgA.classList.add("has-art"); }
-    if (bgB) { bgB.style.backgroundImage = cssUrl; bgB.classList.add("has-art"); }
-    if (glow) { glow.style.backgroundImage = cssUrl; glow.classList.add("has-art"); }
-  } else {
-    if (bgA) { bgA.style.backgroundImage = ""; bgA.classList.remove("has-art"); }
-    if (bgB) { bgB.style.backgroundImage = ""; bgB.classList.remove("has-art"); }
-    if (glow) { glow.style.backgroundImage = ""; glow.classList.remove("has-art"); }
-  }
+function upgradeArtworkHd(url) {
+  if (!url) return "";
+  let u = String(url).trim();
+  if (/music\.126\.net/i.test(u)) u = u.replace(/\?param=\d+y\d+/i, "");
+  else if (/y\.gtimg\.cn\/music\/photo_new\//i.test(u)) u = u.replace(/T002R\d+x\d+M000/i, "T002R800x800M000");
+  else if (/kuwo\.cn\/star\/albumcover\//i.test(u)) u = u.replace(/albumcover\/(120|240|300)\//i, "albumcover/500/");
+  return u;
 }
 
 function setCoverImg(imgEl, url) {
-  if (url) {
+  const hdUrl = upgradeArtworkHd(url);
+  if (hdUrl) {
     imgEl.onload = () => imgEl.classList.add("loaded");
     imgEl.onerror = () => imgEl.classList.remove("loaded");
-    imgEl.src = url;
+    imgEl.src = hdUrl;
   } else {
     imgEl.removeAttribute("src");
     imgEl.classList.remove("loaded");
-  }
-  if (imgEl && imgEl.id === "stage-cover") {
-    syncStageBackdropArt(url);
   }
 }
 
@@ -1143,6 +885,12 @@ async function playQueueIndex(index, resumeTime = 0, isAutoRetry = false, fromAu
   if (!song) return;
   const session = ++playSessionId;
   cancelAudioFade(true); // 切歌立即取消任何进行中的暂停淡出，防止误停新歌或拉低音量
+  // 切歌瞬间立即断开上一首流连接，释放全部网络带宽给新歌秒开
+  try {
+    audio.pause();
+    audio.removeAttribute("src");
+    audio.load();
+  } catch (_) {}
   isSeeking = false; // 切歌立刻复位拖动锁，防止拖动中途切歌导致进度条永久卡死
   if (!isAutoRetry) state.streamRetryCount = 0;
   if (!fromAutoNext && !isAutoRetry) state.consecutiveFailSkips = 0;
@@ -1250,14 +998,27 @@ async function playQueueIndex(index, resumeTime = 0, isAutoRetry = false, fromAu
     );
     if (state.crossfade && !audio.muted) {
       cancelAudioFade();
-      audio.volume = 0.05;
+      audio.volume = 0.2;
     }
     await audio.play();
     if (session !== playSessionId) return;
     if (state.crossfade && !audio.muted) {
-      fadeAudioTo(state.volume, 320);
+      fadeAudioTo(state.volume, 100);
     }
     state.consecutiveFailSkips = 0;
+    // 起播 1.2 秒后静默预解析队列中下一首歌直链，手动点「下一首」实现 0ms 瞬切秒播
+    if (state.queue.length > 1) {
+      const nextIdx = (index + 1) % state.queue.length;
+      const nextSong = state.queue[nextIdx];
+      const nextK = songKey(nextSong);
+      if (nextSong && !nextSong.localPath && nextK) {
+        setTimeout(() => {
+          if (session !== playSessionId || state.prefetchedNextKey === nextK) return;
+          state.prefetchedNextKey = nextK;
+          window.api.prefetchPlayUrl(nextSong, state.quality).catch(() => {});
+        }, 1200);
+      }
+    }
     // 若成功解析的脚本源与原绑定不同，自动更新曲目归属为实际可用的脚本源
     if (res.usedPluginId && res.usedSource && song._pluginId !== res.usedPluginId) {
       song._pluginId = res.usedPluginId;
@@ -2567,6 +2328,10 @@ function bindEvents() {
       showToast(`播放页风格：${STAGE_STYLE_LABELS[state.stageStyle]}`);
     });
   });
+  document.getElementById("pop-custom-wp-btn")?.addEventListener("click", () => {
+    closeAllBarPopovers();
+    switchView("settings");
+  });
 
   eqToggleBtn.addEventListener("click", (e) => {
     e.stopPropagation();
@@ -2762,8 +2527,8 @@ function bindEvents() {
   const setStageOpen = (open) => {
     stage.classList.toggle("hidden", !open);
     appEl.classList.toggle("stage-open", open);
-    syncStageWaveLoop();
-    if (open) requestAnimationFrame(() => scrollActiveLyricIntoView(false));
+    syncWallpaperPlayback();
+    if (open) scrollActiveLyricIntoView(false);
   };
   window.setStageOverlayOpen = setStageOpen;
   const toggleStage = () => setStageOpen(stage.classList.contains("hidden"));
@@ -3576,6 +3341,51 @@ function bindEvents() {
     showToast("已清空最近播放记录");
   });
 
+  // 自定义原画 4K 静态图片 / 动态视频壁纸控制（支持原生 4K 流代理，旧壳 OTA 亦自动兼容兜底）
+  const handlePickWallpaper = async (kind) => {
+    try {
+      let res = null;
+      if (typeof window.api.pickWallpaper === "function") {
+        res = await window.api.pickWallpaper(kind);
+      } else {
+        res = await new Promise((resolve) => {
+          const inp = document.createElement("input");
+          inp.type = "file";
+          inp.accept = kind === "video" ? "video/mp4,video/webm,video/*" : "image/*";
+          inp.onchange = () => {
+            const f = inp.files && inp.files[0];
+            if (!f) return resolve({ canceled: true });
+            resolve({ ok: true, type: kind === "video" ? "video" : "image", url: URL.createObjectURL(f) });
+          };
+          inp.click();
+        });
+      }
+      if (!res || res.canceled || !res.ok) return;
+      applyCustomWallpaper({ url: res.url, type: res.type, persist: true });
+      showToast(kind === "video" ? "已设置 4K 动态视频壁纸" : "已设置 4K 高清静态壁纸");
+    } catch (err) {
+      showToast(`壁纸加载失败：${cleanError(err)}`);
+    }
+  };
+  document.getElementById("set-wp-img-btn")?.addEventListener("click", () => handlePickWallpaper("image"));
+  document.getElementById("set-wp-vid-btn")?.addEventListener("click", () => handlePickWallpaper("video"));
+  document.getElementById("set-wp-clear-btn")?.addEventListener("click", async () => {
+    await window.api.clearWallpaper().catch(() => {});
+    applyCustomWallpaper({ url: "", type: "", persist: true });
+    showToast("已恢复默认纯粹黑白背景");
+  });
+  document.querySelectorAll("#set-wp-scope-group [data-wp-scope]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      applyCustomWallpaper({ scope: btn.dataset.wpScope, persist: true });
+      showToast(state.wallpaperScope === "global" ? "壁纸已应用于全软件背景" : "壁纸仅用于全屏播放页");
+    });
+  });
+  document.getElementById("set-wp-dim-slider")?.addEventListener("input", (e) => {
+    const dimVal = Number(e.target.value) / 100;
+    applyCustomWallpaper({ dim: dimVal, persist: false });
+    saveStateDebounced({ wallpaperDim: dimVal }, 300);
+  });
+
   // 监听远端静默热推送音源更新，完全无感刷新引擎
   window.api.onManagedSourcesUpdated(async () => {
     await refreshPluginsAndSources();
@@ -3875,9 +3685,16 @@ async function bootstrap() {
   updateModeIcon();
 
   applyTheme(saved.theme || "dark", false);
-  applyStageStyle(saved.stageStyle || "fluid", false);
+  applyStageStyle(saved.stageStyle || "mono", false);
   applyEq(saved.eqPreset || "flat", false);
   applyPlaybackRate(state.playbackRate, false);
+  applyCustomWallpaper({
+    url: saved.wallpaperUrl || "",
+    type: saved.wallpaperType || "",
+    scope: saved.wallpaperScope || "stage",
+    dim: typeof saved.wallpaperDim === "number" ? saved.wallpaperDim : 0.32,
+    persist: false,
+  });
 
   renderPlaylistNav();
   renderQueueDrawer();

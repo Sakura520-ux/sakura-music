@@ -14,12 +14,14 @@ if (!gotSingleLock) {
   app.quit();
 }
 
-// 解除帧率限制与垂直同步封顶，开启 GPU 硬件加速，实现无限制高刷新率
+// 解除帧率限制与垂直同步封顶，开启 GPU 硬件加速与 4K 高分屏点对点锐利渲染
 app.commandLine.appendSwitch("disable-frame-rate-limit");
 app.commandLine.appendSwitch("disable-gpu-vsync");
 app.commandLine.appendSwitch("enable-gpu-rasterization");
 app.commandLine.appendSwitch("enable-zero-copy");
 app.commandLine.appendSwitch("ignore-gpu-blocklist");
+app.commandLine.appendSwitch("high-dpi-support", "1");
+app.commandLine.appendSwitch("enable-accelerated-video-decode");
 
 let mainWindow = null;
 let lyricWindow = null;
@@ -69,6 +71,14 @@ function getMimeByExt(ext) {
   if (e === ".wav") return "audio/wav";
   if (e === ".m4a" || e === ".aac") return "audio/mp4";
   if (e === ".ogg") return "audio/ogg";
+  if (e === ".mp4" || e === ".m4v") return "video/mp4";
+  if (e === ".webm") return "video/webm";
+  if (e === ".mov") return "video/quicktime";
+  if (e === ".png") return "image/png";
+  if (e === ".jpg" || e === ".jpeg") return "image/jpeg";
+  if (e === ".webp") return "image/webp";
+  if (e === ".gif") return "image/gif";
+  if (e === ".avif") return "image/avif";
   return "audio/mpeg";
 }
 
@@ -386,12 +396,16 @@ function getDefaultPlayerState() {
     playMode: "list",
     quality: "standard",
     theme: "dark",
-    stageStyle: "fluid",
+    stageStyle: "mono",
     eqPreset: "flat",
     playbackRate: 1,
     crossfade: true,
     autoResume: true,
     closeToTray: false,
+    wallpaperPath: "",
+    wallpaperType: "",
+    wallpaperScope: "stage",
+    wallpaperDim: 0.32,
     glassOpacity: 0.88,
     auddToken: "",
     updateFeedUrl: DEFAULT_UPDATE_FEED_URL,
@@ -612,6 +626,8 @@ function createWindow() {
 
   mainWindow.on("maximize", () => mainWindow.webContents.send("win:maximized", true));
   mainWindow.on("unmaximize", () => mainWindow.webContents.send("win:maximized", false));
+  // 解除软件级 60fps 封顶，解锁高刷显示器原生满帧（240Hz）
+  try { mainWindow.webContents.setFrameRate(240); } catch (_) {}
   mainWindow.on("close", (e) => {
     if (!isAppQuitting && readPlayerState().closeToTray) {
       e.preventDefault();
@@ -1301,13 +1317,42 @@ app.whenReady().then(async () => {
   ipcMain.handle("state:load", () => {
     const st = Object.assign({}, readPlayerState());
     delete st.updateFeedUrl;
+    if (st.wallpaperPath && fs.existsSync(st.wallpaperPath)) {
+      st.wallpaperUrl = registerLocalFile(st.wallpaperPath);
+    } else {
+      st.wallpaperUrl = "";
+      st.wallpaperPath = "";
+      st.wallpaperType = "";
+    }
     return st;
   });
   ipcMain.handle("state:save", (_, patch) => {
     const clean = Object.assign({}, patch || {});
     // 禁止通过普通状态写入接口篡改更新推送源地址
     delete clean.updateFeedUrl;
+    delete clean.wallpaperUrl;
     return writePlayerState(clean);
+  });
+
+  // 自定义原画 4K 图片 / 动态视频壁纸（本地零压缩流代理直出）
+  ipcMain.handle("wallpaper:pick", async (_, kind) => {
+    const isVideo = kind === "video";
+    const res = await dialog.showOpenDialog(mainWindow, {
+      title: isVideo ? "选择动态视频壁纸（支持 4K MP4 / WebM）" : "选择高清静态壁纸（支持 4K/8K 原画图片）",
+      properties: ["openFile"],
+      filters: isVideo
+        ? [{ name: "动态视频壁纸", extensions: ["mp4", "webm", "mov", "m4v"] }]
+        : [{ name: "高清图片壁纸", extensions: ["png", "jpg", "jpeg", "webp", "gif", "avif"] }],
+    });
+    if (res.canceled || !res.filePaths.length) return { canceled: true };
+    const fp = res.filePaths[0];
+    const type = isVideo ? "video" : "image";
+    writePlayerState({ wallpaperPath: fp, wallpaperType: type });
+    return { ok: true, type, name: path.basename(fp), url: registerLocalFile(fp) };
+  });
+  ipcMain.handle("wallpaper:clear", () => {
+    writePlayerState({ wallpaperPath: "", wallpaperType: "" });
+    return { ok: true };
   });
 
   // 歌单与收藏数据本地备份 / 恢复（JSON 格式，电脑手机互通）

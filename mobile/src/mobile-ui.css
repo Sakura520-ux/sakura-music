@@ -207,7 +207,20 @@ html.is-mobile .mb-nav-btn.active {
   font-weight: 700;
 }
 
-/* ==================== 手机端原生级全屏沉浸播放页 ==================== */
+/* 手机端彻底禁用易引发 Android WebView 闪屏的 backdrop-filter 与跳变动画，跑满 120Hz/144Hz */
+html.is-mobile .glass-btn,
+html.is-mobile .mb-stage-style-pill,
+html.is-mobile .modal-mask,
+html.is-mobile .quality-popover,
+html.is-mobile .eq-popover,
+html.is-mobile .comments-drawer,
+html.is-mobile .queue-drawer {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  animation: none !important;
+}
+
+/* ==================== 手机端原生级全屏沉浸播放页（零闪烁瞬开） ==================== */
 html.is-mobile .stage-overlay {
   position: fixed;
   inset: 0;
@@ -216,6 +229,11 @@ html.is-mobile .stage-overlay {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  animation: none !important;
+  will-change: transform;
+}
+html.is-mobile.wp-stage .app.stage-open .custom-wallpaper-layer {
+  z-index: 54;
 }
 
 /* 手机全屏顶栏：收起箭头 + 氛围风格切换 + 昼夜切换 */
@@ -299,9 +317,6 @@ html.is-mobile .disc-frame {
   width: clamp(172px, 25.5vh, 224px) !important;
   height: clamp(172px, 25.5vh, 224px) !important;
 }
-html.is-mobile[data-stage-style="rain"] .disc-frame {
-  height: clamp(186px, 27.5vh, 240px) !important;
-}
 html.is-mobile[data-stage-style="vinyl"] .disc-frame img {
   width: 48% !important;
   height: 48% !important;
@@ -314,13 +329,8 @@ html.is-mobile[data-stage-style="vinyl"] .vinyl-stylus {
 html.is-mobile[data-stage-style="vinyl"] .disc-box.spinning .vinyl-stylus {
   transform: scale(0.62) rotate(10deg);
 }
-html.is-mobile[data-stage-style="aurora"] .disc-box {
-  width: 60px !important;
-  height: 60px !important;
-}
-html.is-mobile[data-stage-style="aurora"] .disc-frame {
-  width: 58px !important;
-  height: 58px !important;
+html.is-mobile[data-stage-style="lyrics"] .stage-left {
+  display: none !important;
 }
 
 /* 手机全屏歌名与歌词：占满中间所有剩余高度 */

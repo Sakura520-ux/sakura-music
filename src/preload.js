@@ -85,9 +85,11 @@ contextBridge.exposeInMainWorld("api", {
   importLocalFiles: () => ipcRenderer.invoke("local:import-files"),
   importLocalFolder: () => ipcRenderer.invoke("local:import-folder"),
 
-  // 状态持久化与歌单备份
+  // 状态持久化、自定义 4K 壁纸与歌单备份
   loadState: () => ipcRenderer.invoke("state:load"),
   saveState: (patch) => ipcRenderer.invoke("state:save", patch),
+  pickWallpaper: (kind) => ipcRenderer.invoke("wallpaper:pick", kind),
+  clearWallpaper: () => ipcRenderer.invoke("wallpaper:clear"),
   exportBackup: () => ipcRenderer.invoke("backup:export"),
   importBackup: () => ipcRenderer.invoke("backup:import"),
 

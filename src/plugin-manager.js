@@ -65,12 +65,31 @@ function formatIntervalStr(sec) {
 
 function fixImg(url) {
   if (!url) return "";
-  if (url.startsWith("//")) return `https:${url}`;
-  if (url.startsWith("http://")) return url.replace("http://", "https://");
-  return url;
+  let u = String(url).trim();
+  if (u.startsWith("//")) u = `https:${u}`;
+  else if (u.startsWith("http://")) u = u.replace("http://", "https://");
+  // 自动升级各大音乐平台缩略图为最高原画高清封面
+  if (/music\.126\.net/i.test(u)) {
+    u = u.replace(/\?param=\d+y\d+/i, "");
+  } else if (/y\.gtimg\.cn\/music\/photo_new\//i.test(u)) {
+    u = u.replace(/T002R\d+x\d+M000/i, "T002R800x800M000");
+  } else if (/kuwo\.cn\/star\/albumcover\//i.test(u)) {
+    u = u.replace(/albumcover\/(120|240|300)\//i, "albumcover/500/");
+  } else if (u.includes("{size}")) {
+    u = u.replace(/\{size\}/g, "480");
+  }
+  return u;
 }
 
-function probeAudioUrlValid(targetUrl, headers = {}, expectedDuration = 0, redirectsLeft = 4) {
+function probeAudioUrlValid(targetUrl, headers = {}, expectedDuration = 0, redirectsLeft = 3) {
+  // 非酷我平台有效 HTTPS 音频直链跳过多余二次探测握手，切歌延迟直降 1~3 秒
+  if (
+    /^https?:\/\//i.test(targetUrl) &&
+    !/kuwo\.cn|sycdn\.kuwo|kwcdn/i.test(targetUrl) &&
+    !/\.html?(\?|$)/i.test(targetUrl)
+  ) {
+    return Promise.resolve(true);
+  }
   return new Promise((resolve) => {
     let parsed;
     try {
@@ -89,7 +108,7 @@ function probeAudioUrlValid(targetUrl, headers = {}, expectedDuration = 0, redir
           },
           headers || {}
         ),
-        timeout: 4500,
+        timeout: 2200,
       },
       (res) => {
         const code = res.statusCode || 0;

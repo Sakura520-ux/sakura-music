@@ -280,16 +280,47 @@ public class SakuraOTAPlugin extends Plugin {
 
 const mainActivityJava = `package com.sakura.musicplayer;
 
+import android.os.Build;
 import android.os.Bundle;
+import android.view.Display;
+import android.view.Window;
+import android.view.WindowManager;
 import com.getcapacitor.BridgeActivity;
 import org.json.JSONObject;
 import java.io.File;
 
 public class MainActivity extends BridgeActivity {
+    private void unlockMaxRefreshRate() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                Window window = getWindow();
+                Display display = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                        ? getDisplay()
+                        : getWindowManager().getDefaultDisplay();
+                if (window != null && display != null) {
+                    Display.Mode[] modes = display.getSupportedModes();
+                    Display.Mode best = display.getMode();
+                    for (Display.Mode m : modes) {
+                        if (m.getPhysicalWidth() == best.getPhysicalWidth()
+                                && m.getPhysicalHeight() == best.getPhysicalHeight()
+                                && m.getRefreshRate() > best.getRefreshRate()) {
+                            best = m;
+                        }
+                    }
+                    WindowManager.LayoutParams lp = window.getAttributes();
+                    lp.preferredDisplayModeId = best.getModeId();
+                    window.setAttributes(lp);
+                }
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(SakuraOTAPlugin.class);
         super.onCreate(savedInstanceState);
+        unlockMaxRefreshRate();
 
         // 启动检测已验证或待验证的热更新包（若上次启动白屏崩溃未上报 markReady 则自动回滚内置版）
         try {

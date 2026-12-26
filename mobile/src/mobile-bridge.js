@@ -70,9 +70,67 @@
 
   function fixImg(url) {
     if (!url) return "";
-    if (url.startsWith("//")) return `https:${url}`;
-    if (url.startsWith("http://")) return url.replace("http://", "https://");
-    return url;
+    let u = String(url).trim();
+    if (u.startsWith("//")) u = `https:${u}`;
+    else if (u.startsWith("http://")) u = u.replace("http://", "https://");
+    if (/music\.126\.net/i.test(u)) u = u.replace(/\?param=\d+y\d+/i, "");
+    else if (/y\.gtimg\.cn\/music\/photo_new\//i.test(u)) u = u.replace(/T002R\d+x\d+M000/i, "T002R800x800M000");
+    else if (/kuwo\.cn\/star\/albumcover\//i.test(u)) u = u.replace(/albumcover\/(120|240|300)\//i, "albumcover/500/");
+    else if (u.includes("{size}")) u = u.replace(/\{size\}/g, "480");
+    return u;
+  }
+
+  // IndexedDB 原画 4K 图片 / 动态视频壁纸持久化（支持几十 MB 4K 媒体零压缩直出）
+  const WP_DB_NAME = "sakura_wp_store_v1";
+  let currentWpObjectUrl = "";
+  function openWpDb() {
+    return new Promise((resolve, reject) => {
+      const req = indexedDB.open(WP_DB_NAME, 1);
+      req.onupgradeneeded = () => {
+        if (!req.result.objectStoreNames.contains("media")) {
+          req.result.createObjectStore("media");
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+  async function saveWallpaperBlob(blob, type) {
+    const db = await openWpDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction("media", "readwrite");
+      tx.objectStore("media").put({ blob, type }, "active");
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => reject(tx.error);
+    });
+  }
+  async function loadWallpaperBlob() {
+    try {
+      const db = await openWpDb();
+      return await new Promise((resolve) => {
+        const tx = db.transaction("media", "readonly");
+        const req = tx.objectStore("media").get("active");
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => resolve(null);
+      });
+    } catch (_) {
+      return null;
+    }
+  }
+  async function clearWallpaperBlob() {
+    try {
+      const db = await openWpDb();
+      await new Promise((resolve) => {
+        const tx = db.transaction("media", "readwrite");
+        tx.objectStore("media").delete("active");
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => resolve(false);
+      });
+    } catch (_) {}
+    if (currentWpObjectUrl) {
+      try { URL.revokeObjectURL(currentWpObjectUrl); } catch (_) {}
+      currentWpObjectUrl = "";
+    }
   }
 
   function formatIntervalStr(sec) {
@@ -1346,12 +1404,55 @@
     loadState: async () => {
       const st = Object.assign({}, loadStateLocal());
       delete st.updateFeedUrl;
+      const wpRec = await loadWallpaperBlob();
+      if (wpRec && wpRec.blob) {
+        if (currentWpObjectUrl) {
+          try { URL.revokeObjectURL(currentWpObjectUrl); } catch (_) {}
+        }
+        currentWpObjectUrl = URL.createObjectURL(wpRec.blob);
+        st.wallpaperUrl = currentWpObjectUrl;
+        st.wallpaperType = wpRec.type || "image";
+      } else {
+        st.wallpaperUrl = "";
+        st.wallpaperType = "";
+      }
       return st;
     },
     saveState: async (patch) => {
       const clean = Object.assign({}, patch || {});
       delete clean.updateFeedUrl;
+      delete clean.wallpaperUrl;
       return saveStateLocal(clean);
+    },
+    pickWallpaper: async (kind) => {
+      const isVideo = kind === "video";
+      return await new Promise((resolve, reject) => {
+        const inp = document.createElement("input");
+        inp.type = "file";
+        inp.accept = isVideo ? "video/mp4,video/webm,video/*" : "image/*";
+        inp.onchange = async () => {
+          const f = inp.files && inp.files[0];
+          if (!f) return resolve({ canceled: true });
+          try {
+            const type = isVideo || (f.type || "").startsWith("video/") ? "video" : "image";
+            await saveWallpaperBlob(f, type);
+            if (currentWpObjectUrl) {
+              try { URL.revokeObjectURL(currentWpObjectUrl); } catch (_) {}
+            }
+            currentWpObjectUrl = URL.createObjectURL(f);
+            saveStateLocal({ wallpaperType: type });
+            resolve({ ok: true, type, name: f.name || "", url: currentWpObjectUrl });
+          } catch (e) {
+            reject(e);
+          }
+        };
+        inp.click();
+      });
+    },
+    clearWallpaper: async () => {
+      await clearWallpaperBlob();
+      saveStateLocal({ wallpaperType: "" });
+      return { ok: true };
     },
     exportBackup: async () => {
       const st = loadStateLocal();
