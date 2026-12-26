@@ -1148,7 +1148,7 @@
       // 优先走应用内 ~150KB 秒级热更新（免重新下载安装 APK！）
       const ota = manifest.ota;
       const otaVer = String(ota?.webVersion || "").replace(/^v/i, "");
-      const minNat = String(ota?.minNativeVersion || "1.0.3").replace(/^v/i, "");
+      const minNat = String(ota?.mobile?.minNativeVersion || ota?.minNativeVersion || "1.0.3").replace(/^v/i, "");
       const canUseOta =
         CapOta &&
         ota?.mobile?.url &&
@@ -2132,8 +2132,27 @@
     onOpenUpdaterModal: () => {},
   };
 
-  // ==================== 移动端底部导航栏、侧边抽屉与物理返回键适配 ====================
+  // ==================== 移动端全机型屏幕自动适配与底部导航栏/物理返回键 ====================
+  function syncMobileViewport() {
+    const vv = window.visualViewport;
+    const rawW = vv && vv.width ? Math.min(window.innerWidth || vv.width, vv.width) : (window.innerWidth || document.documentElement.clientWidth || 360);
+    const rawH = vv && vv.height ? Math.min(window.innerHeight || vv.height, vv.height) : (window.innerHeight || document.documentElement.clientHeight || 640);
+    const w = Math.max(280, Math.floor(rawW));
+    const h = Math.max(420, Math.floor(rawH));
+    const root = document.documentElement;
+    root.style.setProperty("--mb-vw", `${w}px`);
+    root.style.setProperty("--mb-vh", `${h}px`);
+    root.classList.toggle("is-compact-mobile", w <= 360);
+  }
+  syncMobileViewport();
+  window.addEventListener("resize", syncMobileViewport, { passive: true });
+  window.addEventListener("pageshow", syncMobileViewport, { passive: true });
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener("resize", syncMobileViewport, { passive: true });
+  }
+
   window.addEventListener("DOMContentLoaded", () => {
+    syncMobileViewport();
     const appEl = document.getElementById("app");
     const mask = document.getElementById("mobile-drawer-mask");
     const closeSidebar = () => {

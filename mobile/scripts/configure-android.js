@@ -16,7 +16,7 @@ if (!fs.existsSync(manifestPath)) {
   process.exit(1);
 }
 
-// 1. 开启 usesCleartextTraffic="true"（确保 http:// 音频流与接口在 Android 9+ 正常播放），关闭 allowBackup 防止 adb 导出私有数据，并补充唤醒锁权限
+// 1. 开启 usesCleartextTraffic="true"（确保 http:// 音频流与接口在 Android 9+ 正常播放），关闭 allowBackup 防止 adb 导出私有数据，锁定纯竖屏，并补充唤醒锁权限
 let manifest = fs.readFileSync(manifestPath, "utf8");
 if (!manifest.includes("usesCleartextTraffic")) {
   manifest = manifest.replace("<application", '<application android:usesCleartextTraffic="true"');
@@ -25,6 +25,12 @@ if (manifest.includes('android:allowBackup="true"')) {
   manifest = manifest.replace('android:allowBackup="true"', 'android:allowBackup="false"');
 } else if (!manifest.includes("android:allowBackup=")) {
   manifest = manifest.replace("<application", '<application android:allowBackup="false"');
+}
+// 手机版强制锁定纯竖屏，禁止重力感应误触发横屏
+if (/android:screenOrientation="[^"]*"/.test(manifest)) {
+  manifest = manifest.replace(/android:screenOrientation="[^"]*"/, 'android:screenOrientation="portrait"');
+} else {
+  manifest = manifest.replace("<activity", '<activity\n            android:screenOrientation="portrait"');
 }
 const extraPerms = [
   "android.permission.INTERNET",
@@ -710,54 +716,27 @@ public class SakuraOTAPlugin extends Plugin {
 
 const mainActivityJava = `package com.sakura.musicplayer;
 
-import android.os.Build;
+import android.content.pm.ActivityInfo;
 import android.os.Bundle;
-import android.view.Display;
-import android.view.Window;
-import android.view.WindowManager;
 import com.getcapacitor.BridgeActivity;
 import org.json.JSONObject;
 import java.io.File;
 
 public class MainActivity extends BridgeActivity {
-    private void unlockMaxRefreshRate() {
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                Window window = getWindow();
-                Display display = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
-                        ? getDisplay()
-                        : getWindowManager().getDefaultDisplay();
-                if (window != null && display != null) {
-                    Display.Mode[] modes = display.getSupportedModes();
-                    Display.Mode best = display.getMode();
-                    for (Display.Mode m : modes) {
-                        if (m.getPhysicalWidth() == best.getPhysicalWidth()
-                                && m.getPhysicalHeight() == best.getPhysicalHeight()
-                                && m.getRefreshRate() > best.getRefreshRate()) {
-                            best = m;
-                        }
-                    }
-                    WindowManager.LayoutParams lp = window.getAttributes();
-                    lp.preferredDisplayModeId = best.getModeId();
-                    window.setAttributes(lp);
-                }
-            }
-        } catch (Exception ignored) {
-        }
-    }
-
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(SakuraOTAPlugin.class);
         super.onCreate(savedInstanceState);
-        unlockMaxRefreshRate();
-        // 允许异步切歌与后台自动连播免手势直接播放，并锁死 WebView 1:1 视口与字号防止被系统缩放撑出屏幕
+        // 锁定纯竖屏（禁止自动横屏），并保留系统原生自动分辨率/DPI适配（严禁改 preferredDisplayModeId 防止 2K/1.5K 机型 4/3 画面裁切）
+        try {
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+        } catch (Exception ignored) {
+        }
+        // 允许异步切歌与后台自动连播免手势直接播放，并锁死文字缩放为 100% 避免系统超大字体撑坏排版
         try {
             if (this.bridge != null && this.bridge.getWebView() != null) {
                 android.webkit.WebSettings ws = this.bridge.getWebView().getSettings();
                 ws.setMediaPlaybackRequiresUserGesture(false);
-                ws.setUseWideViewPort(true);
-                ws.setLoadWithOverviewMode(true);
                 ws.setSupportZoom(false);
                 ws.setBuiltInZoomControls(false);
                 ws.setDisplayZoomControls(false);

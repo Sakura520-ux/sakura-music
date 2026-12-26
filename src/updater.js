@@ -95,6 +95,7 @@ function parseManifestObject(obj, baseUrl) {
           ? {
               url: resolveDownloadUrl(rawOta.desktop.url, baseUrl),
               cdnUrls: Array.isArray(rawOta.desktop.cdnUrls) ? rawOta.desktop.cdnUrls : [],
+              minNativeVersion: normalizeVersion(rawOta.desktop.minNativeVersion || rawOta.minNativeVersion || "1.0.3"),
               sha256: String(rawOta.desktop.sha256 || "").trim().toLowerCase(),
               size: Number(rawOta.desktop.size) || 0,
             }
@@ -616,12 +617,13 @@ class LiveUpdater {
 
       // 优先走应用内秒级热更新（OTA ~150KB，免下载 80MB 安装包，自动静默拉取就绪）
       const ota = manifest.ota;
+      const deskMinNative = ota?.desktop?.minNativeVersion || ota?.minNativeVersion || "0.0.0";
       const canUseOta =
         ota &&
         ota.desktop &&
         ota.desktop.url &&
         compareVersions(ota.webVersion, effectiveVer) > 0 &&
-        compareVersions(this.currentVersion, ota.minNativeVersion || "0.0.0") >= 0;
+        compareVersions(this.currentVersion, deskMinNative) >= 0;
 
       if (canUseOta) {
         if (this.stagedOtaVersion !== ota.webVersion) {
