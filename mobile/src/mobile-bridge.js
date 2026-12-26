@@ -732,6 +732,17 @@
   }
 
   async function resolveMediaUrl(song, quality = "standard", opts = {}) {
+    // 已离线下载到本地私有目录的曲目直接转本地文件流 0ms 离线秒播
+    if (song && song.localPath && CapFs && typeof CapFs.getUri === "function") {
+      try {
+        const uriRes = await CapFs.getUri({ path: song.localPath, directory: "DATA" });
+        const rawUri = uriRes?.uri || "";
+        const webUrl = rawUri && Cap && typeof Cap.convertFileSrc === "function" ? Cap.convertFileSrc(rawUri) : rawUri;
+        if (webUrl) {
+          return { url: webUrl, usedSource: "已下载", usedPluginId: "", switchedTo: "" };
+        }
+      } catch (_) {}
+    }
     await ensureManagedReady();
     if (!managedInstances.length) throw new Error("云端音源正在初始化，请稍候重试");
     const ck = `${song._lxSource || ""}::${song.id || song.songmid}::${song.title}::${quality}`;
@@ -1307,7 +1318,20 @@
       });
       return { name: `导入歌单 (${songs.length}首)`, platform: "文本歌单", songs };
     }
-    const target = urlMatch ? urlMatch[0] : text;
+    let target = urlMatch ? urlMatch[0] : text;
+    // 自动展开手机 App 分享短链（如 163cn.tv / c6.y.qq.com / t.kugou.com / url.cn）
+    if (/163cn\.tv|c6\.y\.qq\.com|t\.kugou\.com|url\.cn|dwz\.cn|u\.y\.qq\.com/i.test(target)) {
+      try {
+        const r = await nativeRequest(target, { timeout: 10000 });
+        const html = typeof r.data === "string" ? r.data : JSON.stringify(r.data || "");
+        const mWy = html.match(/music\.163\.com[^\s"'<>]*playlist(?:\/|\?id=)(\d{6,14})/i) || html.match(/"playlistId"\s*:\s*"?(\d{6,14})"?/i);
+        const mQq = html.match(/y\.qq\.com[^\s"'<>]*(?:playlist\/|disstid=|id=)(\d{7,12})/i) || html.match(/"disstid"\s*:\s*"?(\d{7,12})"?/i);
+        const mKw = html.match(/kuwo\.cn[^\s"'<>]*(?:playlist_detail\/|pid=)(\d{6,12})/i);
+        if (mWy) target = `https://music.163.com/playlist?id=${mWy[1]}`;
+        else if (mQq) target = `https://y.qq.com/n/ryqq/playlist/${mQq[1]}`;
+        else if (mKw) target = `https://www.kuwo.cn/playlist_detail/${mKw[1]}`;
+      } catch (_) {}
+    }
     if (/music\.163\.com|163cn/i.test(target) || /^\d{6,14}$/.test(target)) {
       const id = (target.match(/[?&]id=(\d+)/) || target.match(/playlist\/(\d+)/) || [null, target])[1];
       if (id && /^\d+$/.test(id)) {
@@ -1611,22 +1635,134 @@
       return finalList;
     },
     recognizeByLyric: async (snippet) => {
-      const res = parseJsonLoose((await nativeRequest("https://music.163.com/api/cloudsearch/pc", { params: { s: snippet, type: 1006, offset: 0, limit: 15 }, headers: { referer: "https://music.163.com/" } })).data);
+      let q = String(snippet || "").trim();
+      if (!q) return [];
       const owner = managedInstances[0];
-      return (res?.result?.songs || []).map((s) => ({
+      // 若用户粘贴了 B站 / 抖音 / 小红书视频分享文案，自动抽取有效标题或 BV 号解析歌名
+      const bvMatch = q.match(/BV[0-9A-Za-z]{10}/);
+      if (bvMatch) {
+        try {
+          const bRes = parseJsonLoose((await nativeRequest("https://api.bilibili.com/x/web-interface/view", { params: { bvid: bvMatch[0] }, timeout: 8000 })).data);
+          const bTitle = String(bRes?.data?.title || "").replace(/【.*?】|\[.*?\]|#[^\s#]+/g, " ").trim();
+          if (bTitle) q = bTitle;
+        } catch (_) {}
+      } else if (/https?:\/\//i.test(q)) {
+        q = q
+          .replace(/https?:\/\/[^\s]+/gi, " ")
+          .replace(/[0-9.]+\s*[a-zA-Z]{2,5}:\/\s*/g, " ")
+          .replace(/复制此链接.*?打开抖音.*?直接观看视频[！!]?/g, " ")
+          .replace(/#[^\s#]+/g, " ")
+          .replace(/@[^\s]+/g, " ")
+          .replace(/\s+/g, " ")
+          .trim();
+      }
+      if (!q) return [];
+      const [lrcRes, songRes] = await Promise.all([
+        nativeRequest("https://music.163.com/api/cloudsearch/pc", { params: { s: q, type: 1006, offset: 0, limit: 15 }, headers: { referer: "https://music.163.com/" } })
+          .then((r) => parseJsonLoose(r.data)?.result?.songs || [])
+          .catch(() => []),
+        nativeRequest("https://music.163.com/api/cloudsearch/pc", { params: { s: q, type: 1, offset: 0, limit: 8 }, headers: { referer: "https://music.163.com/" } })
+          .then((r) => parseJsonLoose(r.data)?.result?.songs || [])
+          .catch(() => []),
+      ]);
+      const rawList = lrcRes.length ? lrcRes : songRes;
+      return rawList.map((s) => ({
         id: String(s.id), songmid: String(s.id), title: s.name || "",
         artist: (s.ar || []).map((a) => a.name).join(" / "), album: s.al?.name || "",
         artwork: fixImg(s.al?.picUrl || ""), duration: Math.round((s.dt || 0) / 1000),
         lxSource: "wy", _lxSource: "wy", _sourceId: owner?.id || "", _pluginId: owner?.id || "", _platform: "Sakura",
       }));
     },
-    recognizeByAudio: async (base64Audio, token) => {
-      const body = `audio=${encodeURIComponent(base64Audio)}${token ? `&api_token=${encodeURIComponent(token)}` : ""}`;
-      const res = parseJsonLoose((await nativeRequest("https://api.audd.io/", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, data: body, timeout: 18000 })).data);
-      const hit = res?.result;
-      if (!hit?.title) return { matched: null, songs: [] };
-      const s = await searchForLxSource("wy", `${hit.title} ${hit.artist || ""}`, 1);
-      return { matched: { title: hit.title, artist: hit.artist || "" }, songs: (s.data || []).slice(0, 10).map((x) => Object.assign({}, x, { _lxSource: "wy", _platform: "Sakura" })) };
+    recordAudioPcm: async (durationMs = 6000) => {
+      if (CapOta && typeof CapOta.recordAudioPcm === "function") {
+        return await CapOta.recordAudioPcm({ durationMs });
+      }
+      return { unsupported: true };
+    },
+    stopRecordAudio: async () => {
+      if (CapOta && typeof CapOta.stopRecordAudio === "function") {
+        return await CapOta.stopRecordAudio();
+      }
+      return { ok: true };
+    },
+    recognizeByAudio: async (payload, token) => {
+      let matched = null;
+      if (payload && typeof payload === "object" && payload.signatureUri) {
+        const genUuid = () =>
+          "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx"
+            .replace(/[xy]/g, (c) => {
+              const r = (Math.random() * 16) | 0;
+              return (c === "x" ? r : (r & 0x3) | 0x8).toString(16);
+            })
+            .toUpperCase();
+        const url = `https://amp.shazam.com/discovery/v5/zh-CN/CN/iphone/-/tag/${genUuid()}/${genUuid()}?sync=true&webv3=true&sampling=true&connected=&shazamapiversion=v3&sharehub=true&video=v3`;
+        const body = {
+          timezone: "Asia/Shanghai",
+          signature: {
+            uri: String(payload.signatureUri),
+            samplems: Math.max(1000, Number(payload.samplems) || 6000),
+          },
+          timestamp: Date.now(),
+          context: {},
+          geolocation: {},
+        };
+        const resp = await nativeRequest(url, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-shazam-platform": "IPHONE",
+            "x-shazam-appversion": "14.1.0",
+            "accept-language": "zh-CN,zh;q=0.9,en;q=0.8",
+            "user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15",
+          },
+          data: body,
+          timeout: 15000,
+        });
+        const data = parseJsonLoose(resp.data);
+        if (data && Array.isArray(data.matches) && data.matches.length > 0 && data.track?.title) {
+          const track = data.track;
+          const songSec = (track.sections || []).find((s) => s.type === "SONG");
+          const albumMeta = (songSec?.metadata || []).find((m) => /album|专辑/i.test(m.title || ""));
+          matched = {
+            title: String(track.title || "").trim(),
+            artist: String(track.subtitle || "").trim(),
+            album: String(albumMeta?.text || "").trim(),
+            cover: fixImg(track.images?.coverarthq || track.images?.coverart || ""),
+          };
+        }
+      } else if (typeof payload === "string" && payload) {
+        const body = `audio=${encodeURIComponent(payload)}${token ? `&api_token=${encodeURIComponent(token)}` : ""}`;
+        const res = parseJsonLoose((await nativeRequest("https://api.audd.io/", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, data: body, timeout: 18000 })).data);
+        if (res?.result?.title) {
+          matched = { title: res.result.title, artist: res.result.artist || "" };
+        }
+      }
+      if (!matched || !matched.title) return { matched: null, songs: [] };
+      const keyword = `${matched.title} ${matched.artist || ""}`.trim();
+      const owner = managedInstances[0];
+      const [wyR, txR] = await Promise.all([
+        searchForLxSource("wy", keyword, 1).catch(() => ({ data: [] })),
+        searchForLxSource("tx", keyword, 1).catch(() => ({ data: [] })),
+      ]);
+      const seen = new Set();
+      const merged = [...(wyR.data || []).slice(0, 6), ...(txR.data || []).slice(0, 6)].filter((x) => {
+        const k = `${x.title}::${x.artist}`;
+        if (seen.has(k)) return false;
+        seen.add(k);
+        return true;
+      });
+      return {
+        matched,
+        songs: merged.slice(0, 12).map((x) =>
+          Object.assign({}, x, {
+            artwork: x.artwork || matched.cover || "",
+            _lxSource: x.lxSource || "wy",
+            _sourceId: owner?.id || "",
+            _pluginId: owner?.id || "",
+            _platform: "Sakura",
+          })
+        ),
+      };
     },
     importPlaylistFromUrl: (raw) => importPlaylistMobile(raw),
     replaceSongsSource: async (songs, mode = "auto") => {
@@ -1661,16 +1797,41 @@
       const media = await resolveMediaUrl(song, quality);
       if (CapFs && typeof CapFs.downloadFile === "function") {
         const safe = `${song.artist || "Sakura"} - ${song.title}`.replace(/[\\/:*?"<>|]/g, "_").slice(0, 80);
-        const pathName = `Sakura/${safe}.mp3`;
-        await CapFs.downloadFile({ url: media.url, path: pathName, directory: "DOCUMENTS" });
-        return { ok: true, record: Object.assign({}, song, { localPath: pathName, _platform: "已下载", downloadedAt: Date.now() }) };
+        const ext = /\.flac(\?|$)/i.test(media.url) ? "flac" : /\.m4a(\?|$)/i.test(media.url) ? "m4a" : "mp3";
+        const pathName = `sakura-downloads/${safe}_${Date.now().toString(36).slice(-4)}.${ext}`;
+        try {
+          await CapFs.mkdir({ path: "sakura-downloads", directory: "DATA", recursive: true });
+        } catch (_) {}
+        await CapFs.downloadFile({ url: media.url, path: pathName, directory: "DATA" });
+        let fileSize = 0;
+        try {
+          const st = await CapFs.stat({ path: pathName, directory: "DATA" });
+          fileSize = Number(st?.size) || 0;
+        } catch (_) {}
+        const record = Object.assign({}, song, {
+          localPath: pathName,
+          size: fileSize,
+          _platform: "已下载",
+          downloadedAt: Date.now(),
+        });
+        const cur = loadStateLocal();
+        const nextDl = [record, ...(cur.downloads || []).filter((d) => d.localPath !== pathName)];
+        saveStateLocal({ downloads: nextDl });
+        return { ok: true, record };
       }
       window.open(media.url, "_blank");
       return { ok: true };
     },
     chooseDownloadDir: async () => ({ canceled: true }),
     openFolder: () => {},
-    deleteDownloadedFile: async () => true,
+    deleteDownloadedFile: async (localPath) => {
+      if (localPath && CapFs && typeof CapFs.deleteFile === "function") {
+        try {
+          await CapFs.deleteFile({ path: localPath, directory: "DATA" });
+        } catch (_) {}
+      }
+      return true;
+    },
     onDownloadProgress: (cb) => listeners.downloadProgress.push(cb),
 
     importLocalFiles: async () => ({ canceled: true }),

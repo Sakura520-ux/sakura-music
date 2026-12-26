@@ -17,6 +17,7 @@ fs.mkdirSync(wwwDir, { recursive: true });
 // 1. 同步最新前端核心文件
 const copyFiles = [
   [path.join(rendererDir, "styles.css"), path.join(wwwDir, "styles.css")],
+  [path.join(rendererDir, "shazam-fp.js"), path.join(wwwDir, "shazam-fp.js")],
   [path.join(rendererDir, "app.js"), path.join(wwwDir, "app.js")],
   [path.join(assetsDir, "icon.png"), path.join(wwwDir, "icon.png")],
 ];

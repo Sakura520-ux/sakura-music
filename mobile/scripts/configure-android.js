@@ -149,20 +149,29 @@ fs.mkdirSync(javaPkgDir, { recursive: true });
 
 const otaPluginJava = `package com.sakura.musicplayer;
 
+import android.Manifest;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
+import android.media.AudioFormat;
+import android.media.AudioRecord;
+import android.media.MediaRecorder;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.Settings;
+import android.util.Base64;
 import androidx.core.content.FileProvider;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
+import com.getcapacitor.PermissionState;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import com.getcapacitor.annotation.Permission;
+import com.getcapacitor.annotation.PermissionCallback;
 import org.json.JSONObject;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -175,13 +184,20 @@ import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
 
-@CapacitorPlugin(name = "SakuraOTA")
+@CapacitorPlugin(
+    name = "SakuraOTA",
+    permissions = {
+        @Permission(alias = "microphone", strings = { Manifest.permission.RECORD_AUDIO })
+    }
+)
 public class SakuraOTAPlugin extends Plugin {
     public static final String OTA_DIR_NAME = "sakura-ota";
     public static final String OTA_TMP_NAME = "sakura-ota-tmp";
     public static final String OTA_META_NAME = "ota-meta.json";
     private volatile File lastDownloadedApk = null;
     private volatile boolean isApkDownloading = false;
+    private volatile boolean isRecordingPcm = false;
+    private volatile boolean cancelRecordFlag = false;
 
     public static String getNativeVersion(Context ctx) {
         try {
@@ -431,6 +447,131 @@ public class SakuraOTAPlugin extends Plugin {
         } catch (Exception e) {
             call.reject("启动系统安装器失败: " + e.getMessage());
         }
+    }
+
+    @PluginMethod
+    public void stopRecordAudio(PluginCall call) {
+        cancelRecordFlag = true;
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void recordAudioPcm(PluginCall call) {
+        if (isRecordingPcm) {
+            call.reject("正在听歌识曲录音中");
+            return;
+        }
+        if (getPermissionState("microphone") != PermissionState.GRANTED) {
+            requestPermissionForAlias("microphone", call, "recordAudioPermsCallback");
+            return;
+        }
+        startNativePcmCapture(call);
+    }
+
+    @PermissionCallback
+    private void recordAudioPermsCallback(PluginCall call) {
+        if (getPermissionState("microphone") == PermissionState.GRANTED) {
+            startNativePcmCapture(call);
+        } else {
+            call.reject("未授予麦克风权限，请在手机系统设置中允许 Sakura 使用麦克风");
+        }
+    }
+
+    private void startNativePcmCapture(PluginCall call) {
+        final int durationMs = Math.max(3000, Math.min(10000, call.getInt("durationMs", 6000)));
+        final int sampleRate = 16000;
+        isRecordingPcm = true;
+        cancelRecordFlag = false;
+
+        new Thread(() -> {
+            AudioRecord recorder = null;
+            try {
+                int minBuf = AudioRecord.getMinBufferSize(
+                        sampleRate,
+                        AudioFormat.CHANNEL_IN_MONO,
+                        AudioFormat.ENCODING_PCM_16BIT
+                );
+                int bufSize = Math.max(minBuf * 2, sampleRate * 2 / 4);
+                int[] sources = new int[] {
+                        MediaRecorder.AudioSource.MIC,
+                        MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                        MediaRecorder.AudioSource.DEFAULT
+                };
+                for (int src : sources) {
+                    try {
+                        AudioRecord cand = new AudioRecord(
+                                src,
+                                sampleRate,
+                                AudioFormat.CHANNEL_IN_MONO,
+                                AudioFormat.ENCODING_PCM_16BIT,
+                                bufSize
+                        );
+                        if (cand.getState() == AudioRecord.STATE_INITIALIZED) {
+                            recorder = cand;
+                            break;
+                        }
+                        cand.release();
+                    } catch (Exception ignored) {
+                    }
+                }
+                if (recorder == null) {
+                    call.reject("无法初始化手机麦克风，请检查是否有其他应用正在占用录音");
+                    return;
+                }
+
+                recorder.startRecording();
+                int targetBytes = (sampleRate * 2 * durationMs) / 1000;
+                ByteArrayOutputStream baos = new ByteArrayOutputStream(targetBytes);
+                byte[] chunk = new byte[4096];
+                long startAt = System.currentTimeMillis();
+
+                while (!cancelRecordFlag && baos.size() < targetBytes && (System.currentTimeMillis() - startAt) < durationMs + 1500) {
+                    int read = recorder.read(chunk, 0, Math.min(chunk.length, targetBytes - baos.size()));
+                    if (read > 0) {
+                        baos.write(chunk, 0, read);
+                    } else if (read < 0) {
+                        break;
+                    }
+                }
+                try {
+                    recorder.stop();
+                } catch (Exception ignored) {
+                }
+
+                if (cancelRecordFlag) {
+                    JSObject canceled = new JSObject();
+                    canceled.put("canceled", true);
+                    call.resolve(canceled);
+                    return;
+                }
+                byte[] pcmBytes = baos.toByteArray();
+                if (pcmBytes.length < sampleRate * 2) {
+                    call.reject("录音时长过短，请重试");
+                    return;
+                }
+                String b64 = Base64.encodeToString(pcmBytes, Base64.NO_WRAP);
+                JSObject ret = new JSObject();
+                ret.put("ok", true);
+                ret.put("sampleRate", sampleRate);
+                ret.put("byteLength", pcmBytes.length);
+                ret.put("pcmBase64", b64);
+                call.resolve(ret);
+            } catch (SecurityException se) {
+                call.reject("麦克风权限被拒绝，请在系统设置中允许 Sakura 使用麦克风");
+            } catch (Exception e) {
+                call.reject("录音失败: " + e.getMessage());
+            } finally {
+                if (recorder != null) {
+                    try {
+                        recorder.release();
+                    } catch (Exception ignored) {
+                    }
+                }
+                isRecordingPcm = false;
+            }
+        }).start();
     }
 
     @PluginMethod

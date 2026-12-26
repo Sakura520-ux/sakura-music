@@ -246,7 +246,7 @@ jobs:
               androidSha256: sha(apkName),
               ota: {
                 webVersion: ver,
-                minNativeVersion: "1.0.3",
+                minNativeVersion: "1.0.11",
                 desktop: fs.existsSync(`${dir}/${otaDesk}`)
                   ? { url: `${base}/${otaDesk}`, sha256: sha(otaDesk), size: sz(otaDesk) }
                   : null,

@@ -21,6 +21,7 @@ function buildDesktopOta() {
   const fileList = [
     "index.html",
     "styles.css",
+    "shazam-fp.js",
     "app.js",
     "desktop-lyric.html",
     "taskbar-lyric.html",
@@ -65,6 +66,7 @@ function buildMobileOta() {
   const fileList = [
     "index.html",
     "styles.css",
+    "shazam-fp.js",
     "app.js",
     "mobile-ui.css",
     "mobile-bridge.js",

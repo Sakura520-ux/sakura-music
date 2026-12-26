@@ -113,7 +113,7 @@
         <div class="search-cluster">
           <div class="search-shell">
             <svg class="search-ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-            <input id="search-input" type="text" placeholder="搜索歌曲、歌手或专辑..." autocomplete="off" />
+            <input id="search-input" type="search" enterkeyhint="search" placeholder="搜索歌曲、歌手或专辑..." autocomplete="off" />
             <button id="search-clear-btn" class="search-clear hidden" title="清空">✕</button>
             <button id="search-btn" class="glass-btn solid-btn search-submit">搜索</button>
           </div>
@@ -193,7 +193,7 @@
           </div>
 
           <div class="recognize-grid">
-            <!-- 左：麦克风声波雷达识曲 -->
+            <!-- 左：免费声波雷达听歌识曲（无需任何配置，刷视频外放 6 秒秒出原曲） -->
             <div class="rec-card">
               <div class="rec-radar-wrap" id="rec-radar-wrap">
                 <span class="rec-ring r1"></span>
@@ -202,23 +202,22 @@
                   <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
                 </button>
               </div>
-              <div id="rec-mic-status" class="rec-status">点击麦克风，录制 6 秒环境音乐自动识曲</div>
-              <div class="rec-token-row">
-                <input id="rec-audd-token" class="mono-input" type="password" placeholder="AudD Token（可选，留空使用免费试用额度）" />
-                <button id="rec-save-token" class="glass-btn">保存</button>
+              <div id="rec-mic-status" class="rec-status">点击麦克风，贴近扬声器录制 6 秒免费识曲（支持短视频 BGM）</div>
+              <div class="rec-tips" style="margin-top:8px;text-align:center;">
+                <span>免配置永久免费 · 再次点击可随时取消</span>
               </div>
             </div>
 
-            <!-- 右：歌词片段全文精准识曲 -->
+            <!-- 右：歌词片段 / 短视频分享文案精准识曲 -->
             <div class="rec-card">
-              <div class="rec-card-title">歌词片段识曲</div>
-              <p class="page-desc" style="margin-bottom:14px;">只记得脑海里的半句歌词？输入即可全文检索精准定位原曲</p>
+              <div class="rec-card-title">歌词 / 分享文案识曲</div>
+              <p class="page-desc" style="margin-bottom:14px;">输入脑海里任意半句歌词，或粘贴抖音 / B站视频分享文案一键定位原曲</p>
               <div class="rec-lyric-bar">
-                <input id="rec-lyric-input" class="mono-input" type="text" placeholder="例如：回头看踏过的雪 慢慢融化成草原..." />
+                <input id="rec-lyric-input" class="mono-input" type="text" placeholder="输入半句歌词或粘贴视频分享链接..." />
                 <button id="rec-lyric-btn" class="glass-btn solid-btn">识别原曲</button>
               </div>
               <div class="rec-tips">
-                <span>提示：支持任意连续歌词片段，识别结果可直接试听、收藏或下载</span>
+                <span>提示：识别结果可直接试听、收藏或一键离线下载</span>
               </div>
             </div>
           </div>
@@ -814,8 +813,8 @@
           <button id="mb-quality-btn" class="mb-stage-icon-btn" title="音质">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></svg>
           </button>
-          <button id="mb-eq-btn" class="mb-stage-icon-btn" title="音效">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+          <button id="mb-dl-btn" class="mb-stage-icon-btn" title="下载此曲">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
           </button>
         </div>
       </div>
@@ -1059,6 +1058,7 @@
   </div>
 
   <audio id="audio-el" crossorigin="anonymous" preload="auto"></audio>
+  <script src="shazam-fp.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

@@ -899,8 +899,10 @@ function setPlayButtonState({ playing, loading }) {
   document.getElementById("loading-spinner").classList.toggle("hidden", !loading);
   document.getElementById("play-btn").classList.toggle("playing", playing && !loading);
   document.getElementById("disc-box").classList.toggle("spinning", playing && !loading);
+  const mbPlayBtn = document.getElementById("mb-play-btn");
   const mbPlay = document.getElementById("mb-play-ico");
   const mbPause = document.getElementById("mb-pause-ico");
+  if (mbPlayBtn) mbPlayBtn.classList.toggle("is-loading", Boolean(loading));
   if (mbPlay) mbPlay.classList.toggle("hidden", playing);
   if (mbPause) mbPause.classList.toggle("hidden", !playing);
 }
@@ -1687,75 +1689,179 @@ async function runLyricRecognize() {
   }
 }
 
+let micAbortCtrl = null;
+
+function decodePcmBase64ToInt16(b64) {
+  const bin = atob(String(b64 || ""));
+  const len = bin.length & ~1;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i++) bytes[i] = bin.charCodeAt(i);
+  return new Int16Array(bytes.buffer);
+}
+
+async function captureWebPcm16k(durationMs, onTick, abortSignal) {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    throw new Error("当前环境不支持麦克风录音，请使用右侧歌词或分享文案识曲");
+  }
+  const stream = await navigator.mediaDevices.getUserMedia({
+    audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+  });
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  const ctx = new AudioCtx();
+  const srcRate = ctx.sampleRate || 48000;
+  const source = ctx.createMediaStreamSource(stream);
+  const processor = ctx.createScriptProcessor(4096, 1, 1);
+  const chunks = [];
+  let totalSamples = 0;
+  processor.onaudioprocess = (ev) => {
+    const ch = ev.inputBuffer.getChannelData(0);
+    const copy = new Float32Array(ch.length);
+    copy.set(ch);
+    chunks.push(copy);
+    totalSamples += copy.length;
+  };
+  source.connect(processor);
+  processor.connect(ctx.destination);
+
+  let secLeft = Math.ceil(durationMs / 1000);
+  const tick = setInterval(() => {
+    secLeft -= 1;
+    if (secLeft > 0 && onTick) onTick(secLeft);
+  }, 1000);
+
+  try {
+    await new Promise((resolve) => {
+      const doneTimer = setTimeout(resolve, durationMs);
+      if (abortSignal) {
+        abortSignal.addEventListener(
+          "abort",
+          () => {
+            clearTimeout(doneTimer);
+            resolve();
+          },
+          { once: true }
+        );
+      }
+    });
+  } finally {
+    clearInterval(tick);
+    try { processor.disconnect(); } catch (_) {}
+    try { source.disconnect(); } catch (_) {}
+    stream.getTracks().forEach((t) => t.stop());
+    try { await ctx.close(); } catch (_) {}
+  }
+
+  if (abortSignal && abortSignal.aborted) return null;
+  const merged = new Float32Array(totalSamples);
+  let off = 0;
+  for (const c of chunks) {
+    merged.set(c, off);
+    off += c.length;
+  }
+  return window.SakuraShazamFP.resampleFloat32ToInt16_16k(merged, srcRate);
+}
+
 async function runMicRecognize() {
-  if (state.isRecording) return;
   const micBtn = document.getElementById("rec-mic-btn");
   const statusEl = document.getElementById("rec-mic-status");
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    return showToast("当前环境不支持麦克风录音，请使用右侧歌词识曲");
+  const radarEl = document.getElementById("rec-radar-wrap");
+
+  // 正在录音时再次点击立即取消
+  if (state.isRecording) {
+    if (micAbortCtrl) micAbortCtrl.abort();
+    if (typeof window.api.stopRecordAudio === "function") {
+      window.api.stopRecordAudio().catch(() => {});
+    }
+    state.isRecording = false;
+    micBtn.classList.remove("listening");
+    radarEl.classList.remove("listening");
+    statusEl.textContent = "已取消录音，点击麦克风可重新开始识曲";
+    return;
   }
-  let stream;
-  try {
-    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-  } catch (err) {
-    statusEl.textContent = "无法访问麦克风，请检查系统麦克风权限或改用右侧歌词识曲";
-    return showToast("无法打开麦克风");
+
+  if (!window.SakuraShazamFP || typeof window.SakuraShazamFP.generateSignature !== "function") {
+    statusEl.textContent = "声纹识别引擎尚未就绪，请刷新后重试";
+    return;
+  }
+
+  // 录音时先暂停当前播放，防止本机播放声干扰识别外部视频声音
+  const wasPlaying = !audio.paused;
+  if (wasPlaying) {
+    try { audio.pause(); } catch (_) {}
   }
 
   state.isRecording = true;
+  micAbortCtrl = new AbortController();
   micBtn.classList.add("listening");
-  document.getElementById("rec-radar-wrap").classList.add("listening");
-  const chunks = [];
-  const recorder = new MediaRecorder(stream);
-  recorder.ondataavailable = (e) => {
-    if (e.data && e.data.size > 0) chunks.push(e.data);
-  };
-
+  radarEl.classList.add("listening");
   let secLeft = 6;
-  statusEl.textContent = `正在聆听周围音乐... (${secLeft}s)`;
-  const tick = setInterval(() => {
-    secLeft -= 1;
-    if (secLeft > 0) statusEl.textContent = `正在聆听周围音乐... (${secLeft}s)`;
-  }, 1000);
+  statusEl.textContent = `正在聆听周围音乐... (${secLeft}s) · 再次点击可取消`;
 
-  recorder.onstop = async () => {
-    clearInterval(tick);
-    stream.getTracks().forEach((t) => t.stop());
-    micBtn.classList.remove("listening");
-    document.getElementById("rec-radar-wrap").classList.remove("listening");
-    state.isRecording = false;
-    statusEl.textContent = "正在云端匹配音频指纹...";
-
-    try {
-      const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
-      const base64 = await new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onloadend = () => resolve(String(reader.result || "").split(",")[1] || "");
-        reader.onerror = reject;
-        reader.readAsDataURL(blob);
-      });
-      const res = await window.api.recognizeByAudio(base64, state.auddToken);
-      if (res && res.matched) {
-        statusEl.textContent = `识别成功：${res.matched.title} - ${res.matched.artist}`;
-        document.getElementById("rec-result-head").classList.remove("hidden");
-        document.getElementById("rec-result-title").textContent = `听歌识曲结果：${res.matched.title} - ${res.matched.artist}`;
-        state.recognizeSongs = res.songs || [];
-        renderTrackTable("recognize-table", state.recognizeSongs, { emptyText: "已识别曲名，但暂未搜到对应播放项" });
-        showToast(`识别成功：《${res.matched.title}》`);
-      } else {
-        statusEl.textContent = "未识别出清晰歌曲，可贴近音源重试或使用右侧「歌词片段识曲」";
-        showToast("未识别出匹配歌曲");
+  let nativeTick = null;
+  try {
+    let pcm16k = null;
+    // 1. 手机端优先调用 Android 原生 AudioRecord（直接弹正规系统权限框 + 16kHz PCM，100% 绕开 WebView 权限黑洞）
+    if (typeof window.api.recordAudioPcm === "function") {
+      nativeTick = setInterval(() => {
+        secLeft -= 1;
+        if (secLeft > 0) statusEl.textContent = `正在聆听周围音乐... (${secLeft}s) · 再次点击可取消`;
+      }, 1000);
+      const nativeRes = await window.api.recordAudioPcm(6000);
+      clearInterval(nativeTick);
+      nativeTick = null;
+      if (nativeRes?.canceled || micAbortCtrl.signal.aborted) return;
+      if (nativeRes && nativeRes.ok && nativeRes.pcmBase64) {
+        pcm16k = decodePcmBase64ToInt16(nativeRes.pcmBase64);
+      } else if (!nativeRes?.unsupported) {
+        throw new Error(nativeRes?.error || "手机麦克风录音失败");
       }
-    } catch (err) {
-      statusEl.textContent = `音频识别失败：${cleanError(err)}（可直接用右侧免费歌词识曲）`;
-      showToast(`识别失败：${cleanError(err)}`);
     }
-  };
 
-  recorder.start();
-  setTimeout(() => {
-    if (recorder.state === "recording") recorder.stop();
-  }, 6000);
+    // 2. 电脑端或旧壳兜底走 Web Audio 实时采集并重采样为 16kHz Mono PCM
+    if (!pcm16k) {
+      pcm16k = await captureWebPcm16k(
+        6000,
+        (s) => {
+          statusEl.textContent = `正在聆听周围音乐... (${s}s) · 再次点击可取消`;
+        },
+        micAbortCtrl.signal
+      );
+      if (!pcm16k || micAbortCtrl.signal.aborted) return;
+    }
+
+    statusEl.textContent = "正在提取声纹并匹配全球曲库...";
+    const sig = window.SakuraShazamFP.generateSignature(pcm16k);
+    if (!sig || !sig.uri || sig.peakCount < 6) {
+      statusEl.textContent = "周围声音太小或过于嘈杂，请调大视频音量再试一次";
+      showToast("未检测到清晰音乐声，请调大音量重试");
+      return;
+    }
+
+    const res = await window.api.recognizeByAudio({ signatureUri: sig.uri, samplems: sig.samplems });
+    if (res && res.matched && res.matched.title) {
+      statusEl.textContent = `识别成功：${res.matched.title}${res.matched.artist ? ` - ${res.matched.artist}` : ""}`;
+      document.getElementById("rec-result-head").classList.remove("hidden");
+      document.getElementById("rec-result-title").textContent = `听歌识曲结果：${res.matched.title}${res.matched.artist ? ` - ${res.matched.artist}` : ""}`;
+      state.recognizeSongs = res.songs || [];
+      renderTrackTable("recognize-table", state.recognizeSongs, { emptyText: "已识别曲名，可点击顶部搜索框精确搜索" });
+      showToast(`识别成功：《${res.matched.title}》`);
+    } else {
+      statusEl.textContent = "暂未匹配到原曲，请靠近视频扬声器重试，或使用右侧歌词/文案识曲";
+      showToast("未识别出匹配歌曲，请靠近音源重试");
+    }
+  } catch (err) {
+    if (!micAbortCtrl?.signal?.aborted) {
+      const msg = cleanError(err);
+      statusEl.textContent = `识曲提示：${msg}`;
+      showToast(msg);
+    }
+  } finally {
+    if (nativeTick) clearInterval(nativeTick);
+    state.isRecording = false;
+    micAbortCtrl = null;
+    micBtn.classList.remove("listening");
+    radarEl.classList.remove("listening");
+  }
 }
 
 // 音乐源管理（只显示用户自己导入并启用的脚本源）
@@ -1962,6 +2068,10 @@ async function runSearch(reset = true) {
   const input = document.getElementById("search-input");
   const query = input.value.trim();
   if (!query) return showToast("请输入搜索关键词");
+  // 手机端发起搜索自动收起软键盘，避免键盘遮挡搜索结果
+  if (IS_MOBILE_ENV) {
+    try { input.blur(); } catch (_) {}
+  }
   const sourceId = state.searchSourceId || state.sources[0]?.sourceId || "";
   if (!sourceId) {
     showToast("请先在「音乐源管理」导入你的音乐源脚本");
@@ -2020,6 +2130,17 @@ function updateModeIcon() {
   document.getElementById("mode-ico-random").classList.toggle("hidden", state.playMode !== "random");
   const map = { list: "列表循环", single: "单曲循环", random: "随机播放" };
   document.getElementById("mode-btn").title = map[state.playMode];
+  const mbModeBtn = document.getElementById("mb-mode-btn");
+  if (mbModeBtn) {
+    mbModeBtn.title = map[state.playMode];
+    if (state.playMode === "single") {
+      mbModeBtn.innerHTML = `<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/><text x="12" y="15" text-anchor="middle" font-size="8.5" font-weight="700" fill="currentColor" stroke="none">1</text></svg>`;
+    } else if (state.playMode === "random") {
+      mbModeBtn.innerHTML = `<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/></svg>`;
+    } else {
+      mbModeBtn.innerHTML = `<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>`;
+    }
+  }
 }
 
 function bindEvents() {
@@ -2114,10 +2235,12 @@ function bindEvents() {
     if (e.key === "Enter") runLyricRecognize();
   });
   document.getElementById("rec-play-all").addEventListener("click", () => playListAt(state.recognizeSongs, 0));
-  document.getElementById("rec-save-token").addEventListener("click", () => {
-    state.auddToken = document.getElementById("rec-audd-token").value.trim();
+  document.getElementById("rec-save-token")?.addEventListener("click", () => {
+    const inp = document.getElementById("rec-audd-token");
+    if (!inp) return;
+    state.auddToken = inp.value.trim();
     window.api.saveState({ auddToken: state.auddToken });
-    showToast("已保存识曲 Token");
+    showToast("已保存识曲配置");
   });
 
   // 全部播放按钮
@@ -2769,6 +2892,9 @@ function bindEvents() {
     e.stopPropagation();
     closeAllBarPopovers(qualityPopover);
     qualityPopover.classList.toggle("hidden");
+  });
+  document.getElementById("mb-dl-btn")?.addEventListener("click", () => {
+    triggerDownload(state.currentSong);
   });
   document.getElementById("mb-eq-btn")?.addEventListener("click", (e) => {
     e.stopPropagation();
@@ -3888,7 +4014,8 @@ async function bootstrap() {
   state.likedCommentIds = new Set(Array.isArray(saved.likedCommentIds) ? saved.likedCommentIds : []);
   state.downloadDir = saved.downloadDir || "";
   state.auddToken = saved.auddToken || "";
-  document.getElementById("rec-audd-token").value = state.auddToken;
+  const auddInp = document.getElementById("rec-audd-token");
+  if (auddInp) auddInp.value = state.auddToken;
   state.playMode = saved.playMode || "list";
   state.quality = saved.quality || "standard";
   state.volume = typeof saved.volume === "number" ? saved.volume : 0.85;

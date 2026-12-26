@@ -1943,45 +1943,96 @@ class PluginManager {
     });
   }
 
-  // 麦克风录音音频指纹识曲（AudD API）
-  async recognizeByAudio(base64Audio, apiToken = "") {
-    if (!base64Audio) throw new Error("录音数据为空");
-    const params = new URLSearchParams();
-    params.append("audio", base64Audio);
-    if (apiToken && apiToken.trim()) {
-      params.append("api_token", apiToken.trim());
-    }
-    const res = (
-      await axios.post("https://api.audd.io/", params.toString(), {
-        headers: { "content-type": "application/x-www-form-urlencoded" },
-        timeout: 18000,
-      })
-    ).data;
+  // 麦克风录音音频指纹识曲（优先免费免 Key 的 Shazam 声纹识别引擎，支持刷视频外放 5 秒精准识曲）
+  async recognizeByAudio(payload, apiToken = "") {
+    if (!payload) throw new Error("录音数据为空");
+    let matched = null;
 
-    if (!res) throw new Error("识别服务无响应");
-    if (res.status === "error") {
-      const msg = res.error?.error_message || "识别服务返回错误";
-      throw new Error(msg);
+    if (typeof payload === "object" && payload.signatureUri) {
+      const genUuid = () =>
+        "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx"
+          .replace(/[xy]/g, (c) => {
+            const r = (Math.random() * 16) | 0;
+            return (c === "x" ? r : (r & 0x3) | 0x8).toString(16);
+          })
+          .toUpperCase();
+      const url = `https://amp.shazam.com/discovery/v5/zh-CN/CN/iphone/-/tag/${genUuid()}/${genUuid()}?sync=true&webv3=true&sampling=true&connected=&shazamapiversion=v3&sharehub=true&video=v3`;
+      const body = {
+        timezone: "Asia/Shanghai",
+        signature: {
+          uri: String(payload.signatureUri),
+          samplems: Math.max(1000, Number(payload.samplems) || 6000),
+        },
+        timestamp: Date.now(),
+        context: {},
+        geolocation: {},
+      };
+      const res = (
+        await axios.post(url, body, {
+          headers: {
+            "content-type": "application/json",
+            "x-shazam-platform": "IPHONE",
+            "x-shazam-appversion": "14.1.0",
+            "accept-language": "zh-CN,zh;q=0.9,en;q=0.8",
+            "user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15",
+          },
+          timeout: 15000,
+        })
+      ).data;
+      if (res && Array.isArray(res.matches) && res.matches.length > 0 && res.track?.title) {
+        const track = res.track;
+        const songSec = (track.sections || []).find((s) => s.type === "SONG");
+        const albumMeta = (songSec?.metadata || []).find((m) => /album|专辑/i.test(m.title || ""));
+        matched = {
+          title: String(track.title || "").trim(),
+          artist: String(track.subtitle || "").trim(),
+          album: String(albumMeta?.text || "").trim(),
+          cover: fixImg(track.images?.coverarthq || track.images?.coverart || ""),
+        };
+      }
+    } else {
+      const params = new URLSearchParams();
+      params.append("audio", String(payload));
+      if (apiToken && apiToken.trim()) params.append("api_token", apiToken.trim());
+      const res = (
+        await axios.post("https://api.audd.io/", params.toString(), {
+          headers: { "content-type": "application/x-www-form-urlencoded" },
+          timeout: 18000,
+        })
+      ).data;
+      if (!res) throw new Error("识别服务无响应");
+      if (res.status === "error") throw new Error(res.error?.error_message || "识别服务返回错误");
+      if (res.result?.title) {
+        matched = { title: res.result.title, artist: res.result.artist || "", album: res.result.album || "" };
+      }
     }
-    const hit = res.result;
-    if (!hit || !hit.title) {
+
+    if (!matched || !matched.title) {
       return { matched: null, songs: [] };
     }
-    const keyword = `${hit.title} ${hit.artist || ""}`.trim();
+    const keyword = `${matched.title} ${matched.artist || ""}`.trim();
     const owner = this._getDefaultScriptForLx("wy");
-    const sRes = await searchForLxSource("wy", keyword, 1);
-    const songs = (sRes.data || []).slice(0, 10).map((s) =>
+    const [wyRes, txRes] = await Promise.all([
+      searchForLxSource("wy", keyword, 1).catch(() => ({ data: [] })),
+      searchForLxSource("tx", keyword, 1).catch(() => ({ data: [] })),
+    ]);
+    const seen = new Set();
+    const merged = [...(wyRes.data || []).slice(0, 6), ...(txRes.data || []).slice(0, 6)].filter((s) => {
+      const k = `${s.title}::${s.artist}`;
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+    const songs = merged.slice(0, 12).map((s) =>
       Object.assign({}, s, {
+        artwork: s.artwork || matched.cover || "",
         _sourceId: owner ? owner.id : "",
         _pluginId: owner ? owner.id : "",
-        _lxSource: "wy",
-        _platform: owner ? owner.name : "听歌识曲",
+        _lxSource: s.lxSource || "wy",
+        _platform: owner && !owner.managed ? owner.name : "Sakura",
       })
     );
-    return {
-      matched: { title: hit.title, artist: hit.artist || "", album: hit.album || "" },
-      songs,
-    };
+    return { matched, songs };
   }
 
   // 解析短链重定向，获取最终真实链接

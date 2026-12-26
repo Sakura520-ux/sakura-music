@@ -212,7 +212,9 @@ html.is-mobile .track-ops .op-more {
   background: transparent;
   box-shadow: none;
 }
-html.is-mobile .desktop-only-row {
+html.is-mobile .desktop-only-row,
+html.is-mobile #choose-dl-dir-btn,
+html.is-mobile #open-dl-dir-btn {
   display: none !important;
 }
 html.is-mobile .settings-row {
@@ -703,6 +705,20 @@ html.is-mobile .mb-play-circle {
   justify-content: center;
   box-shadow: 0 8px 22px rgba(0, 0, 0, 0.3);
   cursor: pointer;
+  position: relative;
+}
+html.is-mobile .mb-play-circle.is-loading {
+  opacity: 0.72;
+}
+html.is-mobile .mb-play-circle.is-loading::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  border-top-color: var(--text);
+  border-right-color: var(--text);
+  animation: spin 0.75s linear infinite !important;
 }
 html.is-mobile .mb-extra-row {
   display: flex;
