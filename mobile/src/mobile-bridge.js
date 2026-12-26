@@ -347,8 +347,9 @@
       if (ct.includes("text/html") || ct.includes("application/json") || ct.includes("text/plain")) return false;
       const totalBytes = Number(hdrs["content-length"] || 0);
       if (totalBytes > 0) {
+        // 酷我 11 秒试听提示音通常为 160~195KB，仅拦截明显残缺试听音，绝不误杀正常短曲/128k 全曲
         const dur = Number(expectedDuration) || 0;
-        const minBytes = dur >= 90 ? Math.min(950000, Math.round(dur * 5500)) : dur >= 45 ? 400000 : 250000;
+        const minBytes = dur >= 90 ? 320000 : 210000;
         if (totalBytes < minBytes) return false;
       }
       return true;
@@ -376,46 +377,61 @@
     return tParts.some((tp) => cParts.some((cp) => tp === cp || tp.includes(cp) || cp.includes(tp)));
   }
 
-  function pickBestCandidate(song, candidates) {
-    if (!Array.isArray(candidates) || !candidates.length) return null;
+  function stripTitleParens(s) {
+    return String(s || "")
+      .replace(/[\(\[（【][^)\]）】]*[\)\]）】]/g, " ")
+      .replace(/\s*[-–—]\s*(?:from|feat\.?|ft\.?|live|remix|dj|伴奏).*$/i, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function rankCandidates(song, candidates, limit = 3) {
+    if (!Array.isArray(candidates) || !candidates.length) return [];
     const targetTitle = normStr(song.title);
-    if (!targetTitle) return null;
+    const targetMain = normStr(stripTitleParens(song.title)) || targetTitle;
+    if (!targetTitle) return [];
     const hasArtist = Boolean(normStr(song.artist) && !/未知歌手|本地音频/.test(String(song.artist)));
     const targetDur = Number(song.duration) || 0;
-    let best = null;
-    let bestScore = -1;
+    const scored = [];
     for (const c of candidates) {
       const cTitle = normStr(c.title);
+      const cMain = normStr(stripTitleParens(c.title)) || cTitle;
       if (!cTitle) continue;
-      if ((targetDur === 0 || targetDur >= 60) && c.duration > 0 && c.duration < 55) continue;
-      const titleExact = cTitle === targetTitle;
-      const titleSub = cTitle.includes(targetTitle) || targetTitle.includes(cTitle);
-      if (hasArtist && !artistMatches(song.artist, c.artist)) continue;
+      if ((targetDur === 0 || targetDur >= 60) && c.duration > 0 && c.duration < 45) continue;
+      const titleExact = cTitle === targetTitle || (targetMain.length >= 2 && cMain === targetMain);
+      const titleSub =
+        cTitle.includes(targetTitle) ||
+        targetTitle.includes(cTitle) ||
+        (targetMain.length >= 2 && (cMain.includes(targetMain) || targetMain.includes(cMain)));
+      const artOk = hasArtist ? artistMatches(song.artist, c.artist) : true;
+      const durDiff = targetDur > 0 && c.duration > 0 ? Math.abs(targetDur - c.duration) : 999;
+      // 歌手名中英文/别名不一致时，若主标题完全一致且时长误差 <= 6 秒仍允许放行（避免海外热曲误杀）
+      if (!artOk && !(titleExact && durDiff <= 6)) continue;
       let score = 0;
-      if (titleExact) score += 100;
-      else if (hasArtist && titleSub) score += 50;
+      if (cTitle === targetTitle) score += 110;
+      else if (titleExact) score += 95;
+      else if (artOk && titleSub) score += 55;
       else continue;
-      if (hasArtist) {
+      if (hasArtist && artOk) {
         score += 60;
         const rawArt = String(c.artist || "");
         if (normStr(rawArt) === normStr(song.artist) && !/\.\s*($|\/)/.test(rawArt)) score += 25;
         else if (/\.\s*($|\/)/.test(rawArt)) score -= 45;
       }
-      if (targetDur > 0 && c.duration > 0) {
-        const diff = Math.abs(targetDur - c.duration);
-        if (diff <= 3) score += 30;
-        else if (diff <= 8) score += 15;
-        else if (diff > 20) score -= 25;
-      }
+      if (durDiff <= 3) score += 30;
+      else if (durDiff <= 8) score += 15;
+      else if (durDiff > 25 && durDiff < 900) score -= 20;
       const remixRe = /dj|伴奏|live|现场|翻唱|remix|治愈版|女生版|男生版|片段|铃声|加速|慢放|纯音乐|cover/i;
       if (!remixRe.test(String(song.title || "")) && remixRe.test(String(c.title || ""))) score -= 45;
       if (c.artwork) score += 5;
-      if (score > bestScore) {
-        bestScore = score;
-        best = c;
-      }
+      scored.push({ c, score });
     }
-    return best;
+    scored.sort((a, b) => b.score - a.score);
+    return scored.slice(0, limit).map((x) => x.c);
+  }
+
+  function pickBestCandidate(song, candidates) {
+    return rankCandidates(song, candidates, 1)[0] || null;
   }
 
   async function searchForLxSource(sourceKey, query, page = 1) {
@@ -489,7 +505,16 @@
             },
           })
         ).data;
-        const parsed = typeof raw === "string" ? JSON.parse(raw.replace(/'/g, '"')) : raw;
+        const parsed = typeof raw === "string"
+          ? parseJsonLoose(raw) || (() => {
+              try {
+                // 安全替换酷我单引号 JSON，防止歌名里带 Don't / It's 等英文撇号把 JSON 炸坏
+                return JSON.parse(raw.replace(/([{,]\s*)'([^']+)'\s*:/g, '$1"$2":').replace(/:\s*'((?:\\'|[^'])*)'(?=\s*[,}\]])/g, (_, v) => `:${JSON.stringify(v)}`));
+              } catch (_) {
+                return JSON.parse(raw.replace(/'/g, '"'));
+              }
+            })()
+          : raw;
         const list = parsed?.abslist || [];
         return {
           isEnd: list.length < pageSize,
@@ -577,7 +602,7 @@
       currentScriptInfo: { name: publicName, version: "1.0.0", author: "Sakura", description: "" },
       request: (url, options = {}, callback) => {
         const method = (options.method || "GET").toUpperCase();
-        const timeout = Math.min(options.timeout || 2800, 2800);
+        const timeout = Math.min(options.timeout || 5000, 6000);
         nativeRequest(url, {
           method,
           headers: options.headers || {},
@@ -662,6 +687,7 @@
   async function invokeLx(inst, lxSource, song, quality) {
     const supported = inst.sources[lxSource]?.qualitys || ["128k", "320k"];
     const desired = QUALITY_MAP_TO_LX[quality] || "320k";
+    // 完整音质降级链，确保选了无损/Hi-Res 时仍能兜底 320k 与 128k，绝不漏播！
     const order = [desired, "320k", "128k"].filter((q, i, a) => a.indexOf(q) === i && supported.includes(q));
     if (!order.length) order.push(supported[0] || "128k");
     const songId = song.songmid || song.hash || song.id;
@@ -684,7 +710,7 @@
             },
           })
         ),
-        3200,
+        5500,
         "音源响应超时"
       );
       if (!url || typeof url !== "string" || !/^https?:\/\//i.test(url)) throw new Error("未返回有效地址");
@@ -692,20 +718,16 @@
       markRouteOk(inst.id, lxSource, Date.now() - t0);
       return { url, usedSource: "Sakura 高解析", usedPluginId: inst.id, switchedTo: "" };
     };
-    try {
-      return await tryOneQuality(order[0]);
-    } catch (e1) {
-      if (order.length > 1) {
-        try {
-          return await tryOneQuality(order[1]);
-        } catch (e2) {
-          markRouteFail(inst.id, lxSource);
-          throw e2;
-        }
+    let lastErr = null;
+    for (const q of order) {
+      try {
+        return await tryOneQuality(q);
+      } catch (e) {
+        lastErr = e;
       }
-      markRouteFail(inst.id, lxSource);
-      throw e1;
     }
+    markRouteFail(inst.id, lxSource);
+    throw lastErr || new Error("解析失败");
   }
 
   function raceFirstWin(tasks) {
@@ -770,19 +792,28 @@
       };
 
       const runCrossPlatformWave = () => {
-        const q = song.artist ? `${song.title} ${String(song.artist).split(/[\/,、&]/)[0].trim()}` : song.title;
+        const cleanTitle = stripTitleParens(song.title) || song.title;
+        const firstArtist = String(song.artist || "").split(/[\/,、&]/)[0].trim();
+        const q = firstArtist && !/未知歌手|本地音频/.test(firstArtist) ? `${cleanTitle} ${firstArtist}` : cleanTitle;
         const others = ["tx", "wy", "kw", "kg"].filter((k) => k !== originSk);
         const tasks = others.map((sk) => async () => {
           const insts = managedInstances
             .filter((i) => i.sourceKeys.includes(sk))
             .sort((a, b) => getRouteScore(a.id, sk) - getRouteScore(b.id, sk));
           if (!insts.length) throw new Error("no inst");
-          const sRes = await searchForLxSource(sk, q, 1);
-          const best = pickBestCandidate(song, sRes.data || []);
-          if (!best) throw new Error("no match");
-          const hit = await raceFirstWin(insts.map((inst) => () => invokeLx(inst, sk, best, quality)));
-          if (!hit) throw new Error("no url");
-          return hit;
+          let sRes = await searchForLxSource(sk, q, 1);
+          let topCands = rankCandidates(song, sRes.data || [], 2);
+          // 若带歌手搜无匹配（常见于中英文别名差异或超长副标题），用纯净主标题补搜一次
+          if (!topCands.length && cleanTitle && cleanTitle !== q) {
+            sRes = await searchForLxSource(sk, cleanTitle, 1);
+            topCands = rankCandidates(song, sRes.data || [], 2);
+          }
+          if (!topCands.length) throw new Error("no match");
+          for (const cand of topCands) {
+            const hit = await raceFirstWin(insts.map((inst) => () => invokeLx(inst, sk, cand, quality)));
+            if (hit) return hit;
+          }
+          throw new Error("no url");
         });
         return raceFirstWin(tasks);
       };

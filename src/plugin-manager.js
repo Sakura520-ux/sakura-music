@@ -379,9 +379,18 @@ function artistMatches(targetArtist, candArtist) {
   return tParts.some((tp) => cParts.some((cp) => tp === cp || tp.includes(cp) || cp.includes(tp)));
 }
 
+function stripTitleParens(s) {
+  return String(s || "")
+    .replace(/[\(\[（【][^)\]）】]*[\)\]）】]/g, " ")
+    .replace(/\s*[-–—]\s*(?:from|feat\.?|ft\.?|live|remix|dj|伴奏).*$/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 function pickBestCandidate(song, candidates) {
   if (!Array.isArray(candidates) || !candidates.length) return null;
   const targetTitle = normStr(song.title);
+  const targetMain = normStr(stripTitleParens(song.title)) || targetTitle;
   if (!targetTitle) return null;
   const hasArtist = Boolean(normStr(song.artist) && !/未知歌手|本地音频/.test(String(song.artist)));
   const targetDur = Number(song.duration) || 0;
@@ -390,33 +399,36 @@ function pickBestCandidate(song, candidates) {
 
   for (const c of candidates) {
     const cTitle = normStr(c.title);
+    const cMain = normStr(stripTitleParens(c.title)) || cTitle;
     if (!cTitle) continue;
-    // 淘汰 55 秒以下的短视频切片 / 铃声 / 残缺试听（如 22 秒假周杰伦）
-    if ((targetDur === 0 || targetDur >= 60) && c.duration > 0 && c.duration < 55) continue;
-    const titleExact = cTitle === targetTitle;
-    const titleSub = cTitle.includes(targetTitle) || targetTitle.includes(cTitle);
+    // 淘汰 45 秒以下的短视频切片 / 铃声 / 残缺试听
+    if ((targetDur === 0 || targetDur >= 60) && c.duration > 0 && c.duration < 45) continue;
+    const titleExact = cTitle === targetTitle || (targetMain.length >= 2 && cMain === targetMain);
+    const titleSub =
+      cTitle.includes(targetTitle) ||
+      targetTitle.includes(cTitle) ||
+      (targetMain.length >= 2 && (cMain.includes(targetMain) || targetMain.includes(cMain)));
     const artOk = hasArtist ? artistMatches(song.artist, c.artist) : true;
-    if (!artOk) continue; // 歌手不匹配直接淘汰，绝不拿同名错歌！
+    const durDiff = targetDur > 0 && c.duration > 0 ? Math.abs(targetDur - c.duration) : 999;
+    // 中英文歌手别名差异时，若主标题一致且时长误差 <= 6 秒仍放行
+    if (!artOk && !(titleExact && durDiff <= 6)) continue;
     let score = 0;
-    if (titleExact) score += 100;
-    else if (hasArtist && titleSub) score += 50;
+    if (cTitle === targetTitle) score += 110;
+    else if (titleExact) score += 95;
+    else if (artOk && titleSub) score += 55;
     else continue;
-    if (hasArtist) {
+    if (hasArtist && artOk) {
       score += 60;
       const rawArt = String(c.artist || "");
-      // 歌手名完全一致加分；伪造尾标点（如 "周杰伦."）或拼凑多个无关翻唱歌手扣分
       if (normStr(rawArt) === normStr(song.artist) && !/\.\s*($|\/)/.test(rawArt)) {
         score += 25;
       } else if (/\.\s*($|\/)/.test(rawArt)) {
         score -= 45;
       }
     }
-    if (targetDur > 0 && c.duration > 0) {
-      const diff = Math.abs(targetDur - c.duration);
-      if (diff <= 3) score += 30;
-      else if (diff <= 8) score += 15;
-      else if (diff > 20) score -= 25;
-    }
+    if (durDiff <= 3) score += 30;
+    else if (durDiff <= 8) score += 15;
+    else if (durDiff > 25 && durDiff < 900) score -= 20;
     const remixRe = /dj|伴奏|live|现场|翻唱|remix|治愈版|女生版|男生版|片段|铃声|加速|慢放|纯音乐|cover/i;
     if (!remixRe.test(String(song.title || "")) && remixRe.test(String(c.title || ""))) {
       score -= 45;
@@ -1284,7 +1296,7 @@ class PluginManager {
 
     const songId = musicItem.songmid || musicItem.hash || musicItem.id;
     let lastErr = null;
-    for (const targetQ of tryQualities.slice(0, 2)) {
+    for (const targetQ of tryQualities) {
       try {
         const url = await withTimeout(
           Promise.resolve(
