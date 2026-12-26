@@ -260,3 +260,23 @@ jobs:
             release-assets/ota-desktop.json
             release-assets/ota-mobile.json
             release-assets/update.json
+      - name: 同步发布国内免梯 CDN 热更新通道（ota-dist 分支 + jsDelivr 缓存刷新）
+        env:
+          BUILD_VER: ${{ needs.meta.outputs.version }}
+          REPO_SLUG: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p ota-cdn-repo
+          cp -f release-assets/update.json ota-cdn-repo/update.json
+          cp -f release-assets/ota-desktop.json ota-cdn-repo/ota-desktop.json
+          cp -f release-assets/ota-mobile.json ota-cdn-repo/ota-mobile.json
+          cd ota-cdn-repo
+          git init -b ota-dist
+          git config user.name "sakura-release-bot"
+          git config user.email "bot@sakura.local"
+          git add update.json ota-desktop.json ota-mobile.json
+          git commit -m "chore(ota): publish CDN channel v${BUILD_VER}"
+          git push --force "https://x-access-token:${GH_TOKEN}@github.com/${REPO_SLUG}.git" ota-dist:ota-dist
+          curl -fsSL "https://purge.jsdelivr.net/gh/${REPO_SLUG}@ota-dist/update.json" || true
+          curl -fsSL "https://purge.jsdelivr.net/gh/${REPO_SLUG}@ota-dist/ota-desktop.json" || true
+          curl -fsSL "https://purge.jsdelivr.net/gh/${REPO_SLUG}@ota-dist/ota-mobile.json" || true

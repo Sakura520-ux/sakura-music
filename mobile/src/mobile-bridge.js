@@ -886,22 +886,59 @@
     return false;
   }
 
+  function buildMobileMirrorUrls(rawUrl, owner = "", repo = "", otaFileName = "") {
+    const out = [];
+    const add = (u) => { if (u && !out.includes(u)) out.push(u); };
+    if (owner && repo && otaFileName) {
+      add(`https://fastly.jsdelivr.net/gh/${owner}/${repo}@ota-dist/${otaFileName}`);
+      add(`https://gcore.jsdelivr.net/gh/${owner}/${repo}@ota-dist/${otaFileName}`);
+      add(`https://cdn.jsdelivr.net/gh/${owner}/${repo}@ota-dist/${otaFileName}`);
+    }
+    if (/^https?:\/\/github\.com\//i.test(rawUrl)) {
+      add(`https://ghfast.top/${rawUrl}`);
+      add(`https://gh-proxy.com/${rawUrl}`);
+      add(rawUrl);
+    } else {
+      add(rawUrl);
+    }
+    return out;
+  }
+
   async function stageMobileOta(otaInfo) {
     if (!CapOta || typeof CapOta.stageBundle !== "function" || !otaInfo?.mobile?.url || isMobileOtaStaging) return false;
     isMobileOtaStaging = true;
     try {
-      const resp = await nativeRequest(otaInfo.mobile.url, { timeout: 20000 });
-      const rawText = typeof resp.data === "string" ? resp.data : JSON.stringify(resp.data);
-      if (otaInfo.mobile.sha256) {
-        const actual = await sha256HexWeb(rawText);
-        if (actual && actual !== String(otaInfo.mobile.sha256).toLowerCase()) {
-          throw new Error("热更新包 SHA-256 校验失败");
+      const ghMatch = String(otaInfo.mobile.url).match(/^https?:\/\/github\.com\/([^/\s]+)\/([^/\s#?]+)/i);
+      const urls = buildMobileMirrorUrls(
+        otaInfo.mobile.url,
+        ghMatch ? ghMatch[1] : "",
+        ghMatch ? ghMatch[2] : "",
+        "ota-mobile.json"
+      );
+      let bundle = null;
+      let lastErr = null;
+      for (const u of urls) {
+        try {
+          const resp = await nativeRequest(u, { timeout: 15000 });
+          if (resp.status < 200 || resp.status >= 300) throw new Error(`HTTP ${resp.status}`);
+          const rawText = typeof resp.data === "string" ? resp.data : JSON.stringify(resp.data);
+          if (otaInfo.mobile.sha256) {
+            const actual = await sha256HexWeb(rawText);
+            if (actual && actual !== String(otaInfo.mobile.sha256).toLowerCase()) {
+              throw new Error("热更新包 SHA-256 校验失败");
+            }
+          }
+          const parsed = typeof resp.data === "string" ? JSON.parse(resp.data) : resp.data;
+          if (!parsed || parsed.platform !== "mobile" || !parsed.files || !parsed.files["index.html"]) {
+            throw new Error("移动端热更新包结构异常");
+          }
+          bundle = parsed;
+          break;
+        } catch (e) {
+          lastErr = e;
         }
       }
-      const bundle = typeof resp.data === "string" ? JSON.parse(resp.data) : resp.data;
-      if (!bundle || bundle.platform !== "mobile" || !bundle.files || !bundle.files["index.html"]) {
-        throw new Error("移动端热更新包结构异常");
-      }
+      if (!bundle) throw lastErr || new Error("下载移动端热更新包失败");
       const targetVer = String(otaInfo.webVersion || bundle.webVersion || "").replace(/^v/i, "");
       await CapOta.stageBundle({ webVersion: targetVer, files: bundle.files });
       stagedOtaVersion = targetVer;
@@ -926,33 +963,89 @@
       let manifest = null;
       const gh = feed.match(/^https?:\/\/github\.com\/([^/\s]+)\/([^/\s#?]+)/i);
       const gitee = feed.match(/^https?:\/\/gitee\.com\/([^/\s]+)\/([^/\s#?]+)/i);
-      if (gh || gitee) {
-        const apiUrl = gh
-          ? `https://api.github.com/repos/${gh[1]}/${gh[2].replace(/\.git$/i, "")}/releases/latest`
-          : `https://gitee.com/api/v5/repos/${gitee[1]}/${gitee[2].replace(/\.git$/i, "")}/releases/latest`;
+      if (gh) {
+        const owner = gh[1];
+        const repo = gh[2].replace(/\.git$/i, "");
+        const relJson = `https://github.com/${owner}/${repo}/releases/latest/download/update.json`;
+        const ts = Date.now();
+        const candidates = [
+          `https://ghfast.top/${relJson}?_t=${ts}`,
+          `https://gh-proxy.com/${relJson}?_t=${ts}`,
+          `https://fastly.jsdelivr.net/gh/${owner}/${repo}@ota-dist/update.json?_t=${ts}`,
+          `https://gcore.jsdelivr.net/gh/${owner}/${repo}@ota-dist/update.json?_t=${ts}`,
+          `${relJson}?_t=${ts}`,
+        ];
+        const hits = [];
+        const bestUj = await new Promise((resolve) => {
+          let pending = candidates.length;
+          let done = false;
+          let settleTimer = null;
+          const finish = () => {
+            if (done) return;
+            done = true;
+            clearTimeout(settleTimer);
+            if (!hits.length) return resolve(null);
+            hits.sort((a, b) => compareVer(b.version, a.version));
+            resolve(hits[0]);
+          };
+          candidates.forEach((u) => {
+            nativeRequest(u, { timeout: 8000 })
+              .then((r) => {
+                if (r.status < 200 || r.status >= 300) return;
+                const uj = parseJsonLoose(r.data);
+                if (uj && (uj.version || uj.ota)) {
+                  hits.push(uj);
+                  if (!settleTimer) settleTimer = setTimeout(finish, 600);
+                }
+              })
+              .catch(() => {})
+              .finally(() => {
+                if (--pending === 0) finish();
+              });
+          });
+        });
+
+        if (bestUj) {
+          if (bestUj?.sources?.length) await syncRemoteSourcesMobile(bestUj.sources, bestUj.sourcesVersion || bestUj.version);
+          const tagVer = String(bestUj.version || "0.0.0").replace(/^v/i, "");
+          manifest = {
+            version: tagVer,
+            notes: String(bestUj.notes || "新版本优化与问题修复").trim(),
+            downloadUrl: bestUj.androidDownloadUrl || "",
+            size: Number(bestUj.androidSize || 0),
+            ota: bestUj.ota || null,
+          };
+        } else {
+          // 镜像全超时才兜底 GitHub API
+          const apiUrl = `https://api.github.com/repos/${owner}/${repo}/releases/latest`;
+          const res = parseJsonLoose((await nativeRequest(apiUrl, { timeout: 10000 })).data);
+          const assets = Array.isArray(res?.assets) ? res.assets : [];
+          const apk = assets.find((a) => /^Sakura-\d.*\.apk$/i.test(a.name || "")) || assets.find((a) => /\.apk$/i.test(a.name || ""));
+          const otaMobileAsset = assets.find((a) => /^ota-mobile\.json$/i.test(a.name || ""));
+          const tagVer = String(res?.tag_name || "0.0.0").replace(/^v/i, "");
+          manifest = {
+            version: tagVer,
+            notes: String(res?.body || "新版本优化与问题修复").trim(),
+            downloadUrl: apk?.browser_download_url || "",
+            size: Number(apk?.size || 0),
+            ota: otaMobileAsset?.browser_download_url ? {
+              webVersion: tagVer,
+              minNativeVersion: "1.0.3",
+              mobile: { url: otaMobileAsset.browser_download_url, sha256: "", size: Number(otaMobileAsset.size) || 0 },
+            } : null,
+          };
+        }
+      } else if (gitee) {
+        const apiUrl = `https://gitee.com/api/v5/repos/${gitee[1]}/${gitee[2].replace(/\.git$/i, "")}/releases/latest`;
         const res = parseJsonLoose((await nativeRequest(apiUrl, { timeout: 12000 })).data);
         const assets = Array.isArray(res?.assets) ? res.assets : [];
         const apk = assets.find((a) => /^Sakura-\d.*\.apk$/i.test(a.name || "")) || assets.find((a) => /\.apk$/i.test(a.name || ""));
-        const updJson = assets.find((a) => /^update\.json$/i.test(a.name || ""));
-        const otaMobileAsset = assets.find((a) => /^ota-mobile\.json$/i.test(a.name || ""));
-        let uj = null;
-        if (updJson?.browser_download_url) {
-          try {
-            uj = parseJsonLoose((await nativeRequest(updJson.browser_download_url, { timeout: 10000 })).data);
-            if (uj?.sources?.length) await syncRemoteSourcesMobile(uj.sources, uj.sourcesVersion || uj.version);
-          } catch (_) {}
-        }
-        const tagVer = String(uj?.version || res?.tag_name || "0.0.0").replace(/^v/i, "");
         manifest = {
-          version: tagVer,
-          notes: String(uj?.notes || res?.body || "新版本优化与问题修复").trim(),
-          downloadUrl: uj?.androidDownloadUrl || apk?.browser_download_url || "",
-          size: Number(uj?.androidSize || apk?.size || 0),
-          ota: uj?.ota || (otaMobileAsset?.browser_download_url ? {
-            webVersion: tagVer,
-            minNativeVersion: "1.0.3",
-            mobile: { url: otaMobileAsset.browser_download_url, sha256: "", size: Number(otaMobileAsset.size) || 0 },
-          } : null),
+          version: String(res?.tag_name || "0.0.0").replace(/^v/i, ""),
+          notes: String(res?.body || "新版本优化与问题修复").trim(),
+          downloadUrl: apk?.browser_download_url || "",
+          size: Number(apk?.size || 0),
+          ota: null,
         };
       } else {
         const sep = feed.includes("?") ? "&" : "?";

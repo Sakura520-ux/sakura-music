@@ -6,7 +6,110 @@ const crypto = require("crypto");
 const { spawn } = require("child_process");
 const axios = require("axios");
 
+let electronNet = null;
+try {
+  const electron = require("electron");
+  if (electron && electron.net && typeof electron.net.fetch === "function") {
+    electronNet = electron.net;
+  }
+} catch (_) {}
+
 const DEFAULT_UPDATE_FEED_URL = ""; // 可在打包前写入固定更新源，也可在软件「版本与更新」中随时热修改
+
+// 国内免梯高速镜像与系统代理自适应网络工具
+function buildGithubMirrorUrls(rawUrl, ghOwnerRepo = null, otaFileName = "") {
+  const urls = [];
+  const pushUniq = (u) => {
+    if (u && !urls.includes(u)) urls.push(u);
+  };
+  if (ghOwnerRepo && otaFileName) {
+    const { owner, repo } = ghOwnerRepo;
+    pushUniq(`https://fastly.jsdelivr.net/gh/${owner}/${repo}@ota-dist/${otaFileName}`);
+    pushUniq(`https://gcore.jsdelivr.net/gh/${owner}/${repo}@ota-dist/${otaFileName}`);
+    pushUniq(`https://cdn.jsdelivr.net/gh/${owner}/${repo}@ota-dist/${otaFileName}`);
+  }
+  if (/^https?:\/\/github\.com\//i.test(rawUrl)) {
+    pushUniq(`https://ghfast.top/${rawUrl}`);
+    pushUniq(`https://gh-proxy.com/${rawUrl}`);
+    pushUniq(rawUrl);
+  } else {
+    pushUniq(rawUrl);
+  }
+  return urls;
+}
+
+async function smartFetchJson(url, timeoutMs = 9000) {
+  const headers = {
+    "user-agent": "Sakura-Music-Updater/1.1",
+    "cache-control": "no-cache",
+    pragma: "no-cache",
+  };
+  if (electronNet) {
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), timeoutMs);
+    try {
+      const resp = await electronNet.fetch(url, { headers, redirect: "follow", signal: ac.signal });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const text = await resp.text();
+      return JSON.parse(text);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  const res = await axios.get(url, { headers, timeout: timeoutMs, responseType: "text" });
+  return typeof res.data === "string" ? JSON.parse(res.data) : res.data;
+}
+
+function parseOwnerRepoFromUrl(url) {
+  const m = String(url || "").match(/^https?:\/\/github\.com\/([^/\s]+)\/([^/\s#?]+)/i);
+  if (!m) return null;
+  return { owner: m[1], repo: m[2].replace(/\.git$/i, "") };
+}
+
+function parseManifestObject(obj, baseUrl) {
+  if (!obj || (!obj.version && !Array.isArray(obj.sources))) {
+    throw new Error("更新清单格式无效：缺少 version 或 sources 字段");
+  }
+  const dlUrl = resolveDownloadUrl(obj.downloadUrl || obj.url || obj.file || "", baseUrl);
+  const sources = Array.isArray(obj.sources)
+    ? obj.sources.map((s) =>
+        s && s.url ? Object.assign({}, s, { url: resolveDownloadUrl(s.url, baseUrl) }) : s
+      )
+    : [];
+  const rawOta = obj.ota && typeof obj.ota === "object" ? obj.ota : null;
+  const ota = rawOta
+    ? {
+        webVersion: normalizeVersion(rawOta.webVersion || obj.version || "0.0.0"),
+        minNativeVersion: normalizeVersion(rawOta.minNativeVersion || "1.0.3"),
+        desktop: rawOta.desktop?.url
+          ? {
+              url: resolveDownloadUrl(rawOta.desktop.url, baseUrl),
+              sha256: String(rawOta.desktop.sha256 || "").trim().toLowerCase(),
+              size: Number(rawOta.desktop.size) || 0,
+            }
+          : null,
+        mobile: rawOta.mobile?.url
+          ? {
+              url: resolveDownloadUrl(rawOta.mobile.url, baseUrl),
+              sha256: String(rawOta.mobile.sha256 || "").trim().toLowerCase(),
+              size: Number(rawOta.mobile.size) || 0,
+            }
+          : null,
+      }
+    : null;
+  return {
+    version: normalizeVersion(obj.version || "0.0.0"),
+    notes: String(obj.notes || obj.changelog || "新版本已发布，推荐升级体验。").trim(),
+    downloadUrl: dlUrl,
+    sha256: String(obj.sha256 || "").trim().toLowerCase(),
+    size: Number(obj.size) || 0,
+    pubDate: String(obj.pubDate || obj.releaseDate || ""),
+    force: Boolean(obj.force),
+    sources,
+    sourcesVersion: String(obj.sourcesVersion || (sources.length ? obj.version || "" : "")),
+    ota,
+  };
+}
 
 function normalizeVersion(v) {
   return String(v || "0.0.0")
@@ -43,24 +146,61 @@ async function fetchUpdateManifest(feedUrl) {
   const raw = String(feedUrl || "").trim();
   if (!raw) throw new Error("尚未配置更新推送地址");
 
-  const headers = {
-    "user-agent": "Sakura-Music-Updater/1.0",
-    "cache-control": "no-cache",
-    pragma: "no-cache",
-  };
-
-  // 1. 自动识别 GitHub 仓库地址（优先读取 Release 附件中的 update.json 以支持 OTA 热更与音源推送）
+  // 1. 自动识别 GitHub 仓库地址：优先并发竞速国内免梯 CDN（jsDelivr ota-dist + 国内代理镜像 + 系统代理直连），彻底规避国内 TLS 断连与 API 限流
   const ghRepoMatch = raw.match(/^https?:\/\/github\.com\/([^/\s]+)\/([^/\s#?]+)/i);
   if (ghRepoMatch || /api\.github\.com\/repos\/.+\/releases\/latest/i.test(raw)) {
+    const owner = ghRepoMatch ? ghRepoMatch[1] : raw.match(/repos\/([^/]+)\/([^/]+)/i)?.[1] || "";
+    const repo = (ghRepoMatch ? ghRepoMatch[2] : raw.match(/repos\/([^/]+)\/([^/]+)/i)?.[2] || "").replace(/\.git$/i, "");
+    const releaseLatestJson = `https://github.com/${owner}/${repo}/releases/latest/download/update.json`;
+    const ts = Date.now();
+    const candidates = [
+      `https://ghfast.top/${releaseLatestJson}?_t=${ts}`,
+      `https://gh-proxy.com/${releaseLatestJson}?_t=${ts}`,
+      `https://fastly.jsdelivr.net/gh/${owner}/${repo}@ota-dist/update.json?_t=${ts}`,
+      `https://gcore.jsdelivr.net/gh/${owner}/${repo}@ota-dist/update.json?_t=${ts}`,
+      `${releaseLatestJson}?_t=${ts}`,
+    ];
+
+    // 并发竞速所有候选通道：取全部成功返回中版本号最新的那一份（首个成功后再等 600ms 让更实时节点有机会胜出）
+    const results = [];
+    const winner = await new Promise((resolve) => {
+      let pending = candidates.length;
+      let resolved = false;
+      let settleTimer = null;
+      const finish = () => {
+        if (resolved) return;
+        resolved = true;
+        clearTimeout(settleTimer);
+        if (!results.length) return resolve(null);
+        results.sort((a, b) => compareVersions(b.version, a.version));
+        resolve(results[0]);
+      };
+      candidates.forEach((u) => {
+        smartFetchJson(u, 8500)
+          .then((obj) => {
+            const parsed = parseManifestObject(obj, releaseLatestJson);
+            results.push(parsed);
+            if (!settleTimer) settleTimer = setTimeout(finish, 650);
+          })
+          .catch(() => {})
+          .finally(() => {
+            if (--pending === 0) finish();
+          });
+      });
+    });
+    if (winner) return winner;
+
+    // 全部镜像均不可达时兜底走 GitHub Releases API（通过 Electron net.fetch 自动跟随系统代理）
     const apiUrl = ghRepoMatch
-      ? `https://api.github.com/repos/${ghRepoMatch[1]}/${ghRepoMatch[2].replace(/\.git$/i, "")}/releases/latest`
+      ? `https://api.github.com/repos/${owner}/${repo}/releases/latest`
       : raw;
-    const res = (await axios.get(apiUrl, { headers, timeout: 12000 })).data;
+    const res = await smartFetchJson(apiUrl, 12000);
     const assets = Array.isArray(res?.assets) ? res.assets : [];
     const manifestAsset = assets.find((a) => /^update\.json$/i.test(a.name || ""));
     if (manifestAsset?.browser_download_url) {
       try {
-        const sub = await fetchUpdateManifest(manifestAsset.browser_download_url);
+        const subObj = await smartFetchJson(manifestAsset.browser_download_url, 10000);
+        const sub = parseManifestObject(subObj, manifestAsset.browser_download_url);
         if (!sub.notes && res?.body) sub.notes = String(res.body).trim();
         return sub;
       } catch (_) {}
@@ -99,7 +239,7 @@ async function fetchUpdateManifest(feedUrl) {
     const apiUrl = giteeMatch
       ? `https://gitee.com/api/v5/repos/${giteeMatch[1]}/${giteeMatch[2].replace(/\.git$/i, "")}/releases/latest`
       : raw;
-    const res = (await axios.get(apiUrl, { headers, timeout: 12000 })).data;
+    const res = await smartFetchJson(apiUrl, 12000);
     const assets = Array.isArray(res?.assets) ? res.assets : [];
     const exeAsset =
       assets.find((a) => /setup.*\.exe$/i.test(a.name || "")) ||
@@ -121,53 +261,98 @@ async function fetchUpdateManifest(feedUrl) {
   // 3. 标准 update.json 直链（附带防缓存时间戳；同时支持静默热推送远端加密音源 sources）
   const sep = raw.includes("?") ? "&" : "?";
   const urlWithNoCache = `${raw}${sep}_t=${Date.now()}`;
-  const data = (await axios.get(urlWithNoCache, { headers, timeout: 12000 })).data;
-  const obj = typeof data === "string" ? JSON.parse(data) : data;
-  if (!obj || (!obj.version && !Array.isArray(obj.sources))) {
-    throw new Error("更新清单格式无效：缺少 version 或 sources 字段");
-  }
-  const dlUrl = resolveDownloadUrl(obj.downloadUrl || obj.url || obj.file || "", raw);
-  const sources = Array.isArray(obj.sources)
-    ? obj.sources.map((s) =>
-        s && s.url ? Object.assign({}, s, { url: resolveDownloadUrl(s.url, raw) }) : s
-      )
-    : [];
-  const rawOta = obj.ota && typeof obj.ota === "object" ? obj.ota : null;
-  const ota = rawOta
-    ? {
-        webVersion: normalizeVersion(rawOta.webVersion || obj.version || "0.0.0"),
-        minNativeVersion: normalizeVersion(rawOta.minNativeVersion || "1.0.3"),
-        desktop: rawOta.desktop?.url
-          ? {
-              url: resolveDownloadUrl(rawOta.desktop.url, raw),
-              sha256: String(rawOta.desktop.sha256 || "").trim().toLowerCase(),
-              size: Number(rawOta.desktop.size) || 0,
-            }
-          : null,
-        mobile: rawOta.mobile?.url
-          ? {
-              url: resolveDownloadUrl(rawOta.mobile.url, raw),
-              sha256: String(rawOta.mobile.sha256 || "").trim().toLowerCase(),
-              size: Number(rawOta.mobile.size) || 0,
-            }
-          : null,
-      }
-    : null;
-  return {
-    version: normalizeVersion(obj.version || "0.0.0"),
-    notes: String(obj.notes || obj.changelog || "新版本已发布，推荐升级体验。").trim(),
-    downloadUrl: dlUrl,
-    sha256: String(obj.sha256 || "").trim().toLowerCase(),
-    size: Number(obj.size) || 0,
-    pubDate: String(obj.pubDate || obj.releaseDate || ""),
-    force: Boolean(obj.force),
-    sources,
-    sourcesVersion: String(obj.sourcesVersion || (sources.length ? obj.version || "" : "")),
-    ota,
-  };
+  const obj = await smartFetchJson(urlWithNoCache, 12000);
+  return parseManifestObject(obj, raw);
 }
 
-function downloadFileWithSha256(targetUrl, destPath, onProgress, redirectsLeft = 5) {
+async function downloadSingleUrlWithSha256(targetUrl, destPath, onProgress) {
+  if (electronNet) {
+    const ac = new AbortController();
+    let idleTimer = setTimeout(() => ac.abort(), 25000);
+    const resetIdle = () => {
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => ac.abort(), 35000);
+    };
+    try {
+      const resp = await electronNet.fetch(targetUrl, {
+        headers: { "user-agent": "Sakura-Music-Updater/1.1" },
+        redirect: "follow",
+        signal: ac.signal,
+      });
+      if (!resp.ok || !resp.body) {
+        throw new Error(`安装包下载失败 (HTTP ${resp.status})`);
+      }
+      fs.mkdirSync(path.dirname(destPath), { recursive: true });
+      const total = parseInt(resp.headers.get("content-length") || "0", 10);
+      let received = 0;
+      let lastEmit = Date.now();
+      let lastBytes = 0;
+      const hash = crypto.createHash("sha256");
+      const ws = fs.createWriteStream(destPath);
+      const reader = resp.body.getReader();
+      try {
+        while (true) {
+          resetIdle();
+          const { done, value } = await reader.read();
+          if (done) break;
+          const chunk = Buffer.from(value);
+          hash.update(chunk);
+          received += chunk.length;
+          if (!ws.write(chunk)) {
+            await new Promise((r) => ws.once("drain", r));
+          }
+          const now = Date.now();
+          if (now - lastEmit >= 180) {
+            const dt = Math.max(1, (now - lastEmit) / 1000);
+            const speed = Math.round((received - lastBytes) / dt);
+            lastEmit = now;
+            lastBytes = received;
+            const percent = total > 0 ? Math.min(99, Math.round((received / total) * 100)) : 0;
+            if (onProgress) onProgress({ received, total, percent, speed });
+          }
+        }
+        await new Promise((resolve, reject) => {
+          ws.end((err) => (err ? reject(err) : resolve()));
+        });
+      } catch (err) {
+        ws.destroy();
+        try { fs.unlinkSync(destPath); } catch (_) {}
+        throw err;
+      }
+      const sha256 = hash.digest("hex");
+      if (received < 1024) {
+        try { fs.unlinkSync(destPath); } catch (_) {}
+        throw new Error("下载文件异常偏小");
+      }
+      if (onProgress) onProgress({ received, total: total || received, percent: 100, speed: 0 });
+      return { filePath: destPath, size: received, sha256 };
+    } finally {
+      clearTimeout(idleTimer);
+    }
+  }
+  return downloadNodeHttpWithSha256(targetUrl, destPath, onProgress, 5);
+}
+
+async function downloadFileWithSha256(targetUrl, destPath, onProgress, opts = {}) {
+  const gh = parseOwnerRepoFromUrl(targetUrl);
+  const candidates = buildGithubMirrorUrls(targetUrl, gh, opts.otaFileName || "");
+  let lastErr = null;
+  for (const url of candidates) {
+    try {
+      const res = await downloadSingleUrlWithSha256(url, destPath, onProgress);
+      if (opts.expectedSha256 && res.sha256 !== String(opts.expectedSha256).toLowerCase()) {
+        try { fs.unlinkSync(destPath); } catch (_) {}
+        throw new Error("镜像文件 SHA-256 校验不匹配，自动切换下一线路");
+      }
+      return res;
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+  throw lastErr || new Error("下载更新失败，请检查网络连接");
+}
+
+function downloadNodeHttpWithSha256(targetUrl, destPath, onProgress, redirectsLeft = 5) {
   return new Promise((resolve, reject) => {
     let parsed;
     try {
@@ -187,7 +372,7 @@ function downloadFileWithSha256(targetUrl, destPath, onProgress, redirectsLeft =
         if ([301, 302, 303, 307, 308].includes(code) && res.headers.location && redirectsLeft > 0) {
           res.resume();
           const nextUrl = new URL(res.headers.location, targetUrl).toString();
-          downloadFileWithSha256(nextUrl, destPath, onProgress, redirectsLeft - 1)
+          downloadNodeHttpWithSha256(nextUrl, destPath, onProgress, redirectsLeft - 1)
             .then(resolve)
             .catch(reject);
           return;
@@ -302,7 +487,10 @@ class LiveUpdater {
     const targetVer = normalizeVersion(otaInfo.webVersion);
     const stagingPath = path.join(this.tempDir, "sakura-ota", `ota-desktop-${targetVer}.json`);
     try {
-      const res = await downloadFileWithSha256(otaInfo.desktop.url, stagingPath, null);
+      const res = await downloadFileWithSha256(otaInfo.desktop.url, stagingPath, null, {
+        otaFileName: "ota-desktop.json",
+        expectedSha256: otaInfo.desktop.sha256 || "",
+      });
       if (otaInfo.desktop.sha256 && res.sha256 !== otaInfo.desktop.sha256) {
         try { fs.unlinkSync(stagingPath); } catch (_) {}
         throw new Error("热更新包完整性校验（SHA-256）失败");
@@ -507,16 +695,21 @@ class LiveUpdater {
     });
 
     try {
-      const res = await downloadFileWithSha256(target.downloadUrl, destPath, (p) => {
-        this._emit({
-          state: "downloading",
-          latestVersion: version,
-          percent: p.percent,
-          received: p.received,
-          total: p.total,
-          speed: p.speed,
-        });
-      });
+      const res = await downloadFileWithSha256(
+        target.downloadUrl,
+        destPath,
+        (p) => {
+          this._emit({
+            state: "downloading",
+            latestVersion: version,
+            percent: p.percent,
+            received: p.received,
+            total: p.total,
+            speed: p.speed,
+          });
+        },
+        { expectedSha256: target.sha256 || "" }
+      );
 
       if (target.sha256 && res.sha256 !== String(target.sha256).toLowerCase()) {
         try {
