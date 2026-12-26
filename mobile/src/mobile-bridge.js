@@ -331,14 +331,14 @@
     }
   }
 
-  // 音频可用性极速校验：仅对存在 11 秒试听音的酷我直链发 HEAD 轻量校验，其他稳定直链 0ms 瞬放行
+  // 音频可用性极速校验：仅对存在 11 秒试听音的酷我直链发超短 HEAD 轻量校验，其他稳定直链 0ms 瞬放行
   async function probeAudioUrlValid(targetUrl, expectedDuration = 0) {
     if (!/^https?:\/\//i.test(targetUrl) || /\.html?(\?|$)/i.test(targetUrl)) return false;
     if (!/kuwo\.cn|sycdn\.kuwo|kwcdn/i.test(targetUrl)) return true;
     try {
       const r = await nativeRequest(targetUrl, {
         method: "HEAD",
-        timeout: 1800,
+        timeout: 1100,
       });
       if (r.status < 200 || r.status >= 300) return false;
       const hdrs = {};
@@ -537,7 +537,32 @@
   const managedInstances = [];
   let managedSourcesVersion = "";
   const mediaUrlCache = new Map();
+  const inFlightResolveMap = new Map();
+  const routeHealthMap = new Map(); // 线路健康度与响应耗时跟踪，自动优先最快可用线路
   const commentIdCache = new Map();
+
+  function getRouteScore(instId, sk) {
+    const rec = routeHealthMap.get(`${instId}:${sk}`);
+    if (!rec) return 500;
+    if (rec.coolUntil > Date.now()) return 999999;
+    return rec.emaMs || 500;
+  }
+  function markRouteOk(instId, sk, ms) {
+    const k = `${instId}:${sk}`;
+    const prev = routeHealthMap.get(k);
+    const ema = prev && prev.emaMs ? Math.round(prev.emaMs * 0.6 + ms * 0.4) : ms;
+    routeHealthMap.set(k, { emaMs: Math.max(80, ema), fails: 0, coolUntil: 0 });
+  }
+  function markRouteFail(instId, sk) {
+    const k = `${instId}:${sk}`;
+    const prev = routeHealthMap.get(k) || { emaMs: 1200, fails: 0, coolUntil: 0 };
+    const fails = prev.fails + 1;
+    routeHealthMap.set(k, {
+      emaMs: Math.min(8000, (prev.emaMs || 1200) + 600),
+      fails,
+      coolUntil: fails >= 2 ? Date.now() + 90 * 1000 : 0,
+    });
+  }
 
   async function mountLxCode(id, publicName, code) {
     let requestHandler = null;
@@ -552,7 +577,7 @@
       currentScriptInfo: { name: publicName, version: "1.0.0", author: "Sakura", description: "" },
       request: (url, options = {}, callback) => {
         const method = (options.method || "GET").toUpperCase();
-        const timeout = Math.min(options.timeout || 4000, 4000);
+        const timeout = Math.min(options.timeout || 2800, 2800);
         nativeRequest(url, {
           method,
           headers: options.headers || {},
@@ -582,7 +607,7 @@
     const fakeGlobal = { lx, setTimeout, clearTimeout, setInterval, clearInterval, Promise, URL, URLSearchParams, TextEncoder, TextDecoder, atob, btoa, console };
     const fn = new Function("lx", "globalThis", "window", code);
     fn(lx, fakeGlobal, fakeGlobal);
-    await Promise.race([initPromise, new Promise((r) => setTimeout(r, 1800))]);
+    await Promise.race([initPromise, new Promise((r) => setTimeout(r, 900))]);
     const sources = initResult?.sources || {};
     const sourceKeys = Object.keys(sources);
     if (!requestHandler || !sourceKeys.length) throw new Error("托管音源初始化失败");
@@ -592,18 +617,22 @@
   async function mountVaultPayload(payload) {
     if (!payload || !Array.isArray(payload.sources) || !payload.sources.length) return 0;
     managedInstances.length = 0;
-    let idx = 0;
-    for (const s of payload.sources) {
+    // 全部托管音源并发挂载，冷启动解析速度提升 3 倍
+    const tasks = payload.sources.map(async (s, i) => {
       const code = s.code || (s.enc ? await decryptStringFromBase64(s.enc) : "");
-      if (!code) continue;
-      idx += 1;
+      if (!code) return null;
+      const idx = i + 1;
       try {
-        const inst = await mountLxCode(s.id || `managed_m_${idx}`, idx === 1 ? "Sakura 云音" : `Sakura 线路 ${idx}`, code);
-        managedInstances.push(inst);
-      } catch (_) {}
-    }
+        return await mountLxCode(s.id || `managed_m_${idx}`, idx === 1 ? "Sakura 云音" : `Sakura 线路 ${idx}`, code);
+      } catch (_) {
+        return null;
+      }
+    });
+    const mounted = (await Promise.all(tasks)).filter(Boolean);
+    managedInstances.push(...mounted);
     managedSourcesVersion = String(payload.sourcesVersion || "");
     mediaUrlCache.clear();
+    routeHealthMap.clear();
     return managedInstances.length;
   }
 
@@ -636,37 +665,47 @@
     const order = [desired, "320k", "128k"].filter((q, i, a) => a.indexOf(q) === i && supported.includes(q));
     if (!order.length) order.push(supported[0] || "128k");
     const songId = song.songmid || song.hash || song.id;
-    let lastErr = null;
-    for (const q of order.slice(0, 2)) {
-      try {
-        const url = await withTimeout(
-          Promise.resolve(
-            inst.requestHandler({
-              action: "musicUrl",
-              source: lxSource,
-              info: {
-                type: q,
-                musicInfo: {
-                  id: song.id || songId, songmid: songId, songId, hash: song.hash || songId,
-                  copyrightId: song.copyrightId || songId, rid: song.id || songId, source: lxSource,
-                  name: song.title || "", singer: song.artist || "", albumName: song.album || "",
-                  interval: formatIntervalStr(song.duration),
-                  meta: { songId, albumName: song.album || "", hash: song.hash || songId },
-                },
+    const tryOneQuality = async (q) => {
+      const t0 = Date.now();
+      const url = await withTimeout(
+        Promise.resolve(
+          inst.requestHandler({
+            action: "musicUrl",
+            source: lxSource,
+            info: {
+              type: q,
+              musicInfo: {
+                id: song.id || songId, songmid: songId, songId, hash: song.hash || songId,
+                copyrightId: song.copyrightId || songId, rid: song.id || songId, source: lxSource,
+                name: song.title || "", singer: song.artist || "", albumName: song.album || "",
+                interval: formatIntervalStr(song.duration),
+                meta: { songId, albumName: song.album || "", hash: song.hash || songId },
               },
-            })
-          ),
-          8500,
-          "音源响应超时"
-        );
-        if (!url || typeof url !== "string" || !/^https?:\/\//i.test(url)) throw new Error("未返回有效地址");
-        if (!(await probeAudioUrlValid(url, song.duration || 0))) throw new Error("音频地址无效或为试听版");
-        return { url, usedSource: "Sakura 高解析", usedPluginId: inst.id, switchedTo: "" };
-      } catch (e) {
-        lastErr = e;
+            },
+          })
+        ),
+        3200,
+        "音源响应超时"
+      );
+      if (!url || typeof url !== "string" || !/^https?:\/\//i.test(url)) throw new Error("未返回有效地址");
+      if (!(await probeAudioUrlValid(url, song.duration || 0))) throw new Error("音频地址无效或为试听版");
+      markRouteOk(inst.id, lxSource, Date.now() - t0);
+      return { url, usedSource: "Sakura 高解析", usedPluginId: inst.id, switchedTo: "" };
+    };
+    try {
+      return await tryOneQuality(order[0]);
+    } catch (e1) {
+      if (order.length > 1) {
+        try {
+          return await tryOneQuality(order[1]);
+        } catch (e2) {
+          markRouteFail(inst.id, lxSource);
+          throw e2;
+        }
       }
+      markRouteFail(inst.id, lxSource);
+      throw e1;
     }
-    throw lastErr || new Error("解析失败");
   }
 
   function raceFirstWin(tasks) {
@@ -699,38 +738,74 @@
     if (!opts.skipCache) {
       const hit = mediaUrlCache.get(ck);
       if (hit && hit.exp > Date.now()) return hit.res;
-    }
-    const originSk = song._lxSource || song.lxSource || "";
-    const saveCache = (res) => {
-      mediaUrlCache.set(ck, { res, exp: Date.now() + 8 * 60 * 1000 });
-      return res;
-    };
-
-    // 第一轮：原平台所有可用线路并发竞速，最快出链毫秒开播
-    if (originSk) {
-      const r1 = managedInstances
-        .filter((inst) => inst.sourceKeys.includes(originSk))
-        .map((inst) => () => invokeLx(inst, originSk, song, quality));
-      const hit1 = await raceFirstWin(r1);
-      if (hit1) return saveCache(hit1);
+      // 复用正在进行的预热/解析 Promise，避免重复请求浪费带宽
+      if (inFlightResolveMap.has(ck)) return inFlightResolveMap.get(ck);
     }
 
-    // 第二轮：其余平台（tx / wy / kw / kg）全部并发检索 + 竞速出链，速度提升 4 倍！
-    const q = song.artist ? `${song.title} ${String(song.artist).split(/[\/,、&]/)[0].trim()}` : song.title;
-    const others = ["tx", "wy", "kw", "kg"].filter((k) => k !== originSk);
-    const r2 = others.map((sk) => async () => {
-      const insts = managedInstances.filter((i) => i.sourceKeys.includes(sk));
-      if (!insts.length) throw new Error("no inst");
-      const sRes = await searchForLxSource(sk, q, 1);
-      const best = pickBestCandidate(song, sRes.data || []);
-      if (!best) throw new Error("no match");
-      const hit = await raceFirstWin(insts.map((inst) => () => invokeLx(inst, sk, best, quality)));
-      if (!hit) throw new Error("no url");
-      return hit;
-    });
-    const hit2 = await raceFirstWin(r2);
-    if (hit2) return saveCache(hit2);
-    throw new Error("暂未能解析该曲目，请尝试切换下一首");
+    const work = (async () => {
+      const originSk = song._lxSource || song.lxSource || "";
+      const saveCache = (res) => {
+        mediaUrlCache.set(ck, { res, exp: Date.now() + 12 * 60 * 1000 });
+        return res;
+      };
+
+      const runOriginWave = () => {
+        if (!originSk) return Promise.resolve(null);
+        const insts = managedInstances
+          .filter((inst) => inst.sourceKeys.includes(originSk))
+          .sort((a, b) => getRouteScore(a.id, originSk) - getRouteScore(b.id, originSk));
+        if (!insts.length) return Promise.resolve(null);
+        return raceFirstWin(insts.map((inst) => () => invokeLx(inst, originSk, song, quality)));
+      };
+
+      const runCrossPlatformWave = () => {
+        const q = song.artist ? `${song.title} ${String(song.artist).split(/[\/,、&]/)[0].trim()}` : song.title;
+        const others = ["tx", "wy", "kw", "kg"].filter((k) => k !== originSk);
+        const tasks = others.map((sk) => async () => {
+          const insts = managedInstances
+            .filter((i) => i.sourceKeys.includes(sk))
+            .sort((a, b) => getRouteScore(a.id, sk) - getRouteScore(b.id, sk));
+          if (!insts.length) throw new Error("no inst");
+          const sRes = await searchForLxSource(sk, q, 1);
+          const best = pickBestCandidate(song, sRes.data || []);
+          if (!best) throw new Error("no match");
+          const hit = await raceFirstWin(insts.map((inst) => () => invokeLx(inst, sk, best, quality)));
+          if (!hit) throw new Error("no url");
+          return hit;
+        });
+        return raceFirstWin(tasks);
+      };
+
+      // 阶梯抢跑竞速：原平台先享 750ms 独跑窗口；若 750ms 未出链不等其超时，立刻全网跨平台并发抢跑！
+      if (!originSk) {
+        const hitAll = await runCrossPlatformWave();
+        if (hitAll) return saveCache(hitAll);
+        throw new Error("暂未能解析该曲目，请尝试切换下一首");
+      }
+
+      const originPromise = runOriginWave();
+      const fastHit = await Promise.race([
+        originPromise.then((res) => ({ kind: "origin", res })),
+        new Promise((r) => setTimeout(() => r({ kind: "stagger" }), 750)),
+      ]);
+      if (fastHit.kind === "origin" && fastHit.res) return saveCache(fastHit.res);
+
+      // 750ms 内未拿到结果或原平台已空返回：原平台继续与跨平台全网并发竞速，谁先到谁瞬间起播！
+      const crossPromise = runCrossPlatformWave();
+      const winner = await raceFirstWin([
+        () => originPromise,
+        () => crossPromise,
+      ]);
+      if (winner) return saveCache(winner);
+      throw new Error("暂未能解析该曲目，请尝试切换下一首");
+    })();
+
+    inFlightResolveMap.set(ck, work);
+    try {
+      return await work;
+    } finally {
+      if (inFlightResolveMap.get(ck) === work) inFlightResolveMap.delete(ck);
+    }
   }
 
   // ==================== 状态读写 & 实时推送更新（支持 APK 升级 + 加密音源热推送） ====================

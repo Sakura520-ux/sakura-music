@@ -1,6 +1,6 @@
 {
   "name": "sakura-music-player",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "author": "Sakura",
   "description": "Sakura — 高端极简黑白桌面音乐播放器（支持 LX Music / MusicFree 音乐源脚本）",
   "main": "src/main.js",
@@ -37,7 +37,7 @@
       "package.json"
     ],
     "win": {
-      "signAndEditExecutable": false,
+      "signAndEditExecutable": true,
       "target": [
         {
           "target": "nsis",

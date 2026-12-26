@@ -94,6 +94,11 @@ const state = {
 };
 
 const audio = document.getElementById("audio-el");
+const IS_MOBILE_ENV = document.documentElement.classList.contains("is-mobile");
+// 极短 44 字节静音 WAV，用于在移动端手势点击瞬间一次性解锁 <audio> 永久自动播放权限
+const SILENT_UNLOCK_WAV = "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
+let mobileAudioUnlocked = !IS_MOBILE_ENV;
+let isSwitchingTrack = false;
 let playSessionId = 0;
 let searchSessionId = 0;
 let chartSessionId = 0;
@@ -108,6 +113,24 @@ let saveDebounceTimer = null;
 let pendingStatePatch = {};
 let lastSavedPlayTime = -1;
 const downloadingSongKeys = new Set();
+
+function unlockMobileAudioGesture() {
+  if (mobileAudioUnlocked || !IS_MOBILE_ENV) return;
+  try {
+    const hasRealSrc = Boolean(audio.getAttribute("src")) && !String(audio.src || "").startsWith("data:");
+    if (!hasRealSrc) {
+      audio.src = SILENT_UNLOCK_WAV;
+      const p = audio.play();
+      if (p && typeof p.then === "function") {
+        p.then(() => {
+          mobileAudioUnlocked = true;
+        }).catch(() => {});
+      }
+    } else if (!audio.paused) {
+      mobileAudioUnlocked = true;
+    }
+  } catch (_) {}
+}
 
 // 防抖合并保存，避免拖动音量条或进度记忆时高频写盘
 function saveStateDebounced(patch, delay = 320) {
@@ -906,9 +929,9 @@ function setCoverImg(imgEl, url) {
 function recordRecent(song) {
   const k = songKey(song);
   state.recent = [song, ...state.recent.filter((s) => songKey(s) !== k)].slice(0, 100);
-  window.api.saveState({ recent: state.recent });
+  saveStateDebounced({ recent: state.recent }, 1200);
   updateBadges();
-  renderRecent();
+  if (state.currentView === "recent") renderRecent();
 }
 
 async function playListAt(list, idx) {
@@ -916,9 +939,11 @@ async function playListAt(list, idx) {
     showToast("当前列表暂无可播放歌曲");
     return;
   }
+  unlockMobileAudioGesture();
   const safeIdx = list[idx] ? idx : 0;
   state.queue = list.slice();
   state.currentIndex = safeIdx;
+  state.nextRandomIndex = -1;
   renderQueueDrawer();
   await playQueueIndex(safeIdx);
 }
@@ -927,39 +952,108 @@ function insertNextInQueue(song) {
   if (!song) return;
   const pos = state.currentIndex >= 0 ? state.currentIndex + 1 : 0;
   state.queue.splice(pos, 0, song);
+  state.nextRandomIndex = -1;
   renderQueueDrawer();
   showToast(`已设为下一首播放：《${song.title}》`);
 }
 
-function getNextQueueIndex() {
+function peekNextQueueIndex() {
   if (!state.queue.length) return -1;
   if (state.currentIndex < 0) return 0;
   if (state.playMode === "random" && state.queue.length > 1) {
+    if (
+      typeof state.nextRandomIndex === "number" &&
+      state.nextRandomIndex >= 0 &&
+      state.nextRandomIndex < state.queue.length &&
+      state.nextRandomIndex !== state.currentIndex
+    ) {
+      return state.nextRandomIndex;
+    }
     let n;
     do {
       n = Math.floor(Math.random() * state.queue.length);
     } while (n === state.currentIndex);
+    state.nextRandomIndex = n;
     return n;
   }
   return (state.currentIndex + 1) % state.queue.length;
 }
 
+function getNextQueueIndex() {
+  const idx = peekNextQueueIndex();
+  state.nextRandomIndex = -1;
+  return idx;
+}
+
+function scheduleNextPrefetch(session, curIdx) {
+  if (state.queue.length <= 1 || state.playMode === "single") return;
+  const targets = [];
+  const next1 = peekNextQueueIndex();
+  if (next1 >= 0 && next1 !== curIdx) targets.push(next1);
+  if (state.playMode !== "random" && state.queue.length > 2) {
+    const next2 = (curIdx + 2) % state.queue.length;
+    if (next2 !== curIdx && next2 !== next1) targets.push(next2);
+  }
+  targets.forEach((tIdx, i) => {
+    const nextSong = state.queue[tIdx];
+    const nextK = songKey(nextSong);
+    if (!nextSong || nextSong.localPath || !nextK) return;
+    setTimeout(() => {
+      if (session !== playSessionId) return;
+      if (i === 0) state.prefetchedNextKey = nextK;
+      window.api.prefetchPlayUrl(nextSong, state.quality).catch(() => {});
+    }, 220 + i * 500);
+  });
+}
+
+async function safePlayAudio(session) {
+  try {
+    await audio.play();
+    mobileAudioUnlocked = true;
+    return true;
+  } catch (err) {
+    if (session !== playSessionId) return false;
+    const name = String(err?.name || "");
+    if (name === "AbortError") {
+      // 快速连续切歌或新 src 替换引发的正常中断，绝不视为失败
+      return false;
+    }
+    if (name === "NotAllowedError") {
+      // 等待缓冲就绪再补一次播放尝试
+      await new Promise((r) => setTimeout(r, 120));
+      if (session !== playSessionId) return false;
+      try {
+        await audio.play();
+        mobileAudioUnlocked = true;
+        return true;
+      } catch (err2) {
+        if (session !== playSessionId) return false;
+        throw err2;
+      }
+    }
+    throw err;
+  }
+}
+
 async function playQueueIndex(index, resumeTime = 0, isAutoRetry = false, fromAutoNext = false) {
   const song = state.queue[index];
   if (!song) return;
+  if (!fromAutoNext) unlockMobileAudioGesture();
   const session = ++playSessionId;
+  isSwitchingTrack = true;
   cancelAudioFade(true); // 切歌立即取消任何进行中的暂停淡出，防止误停新歌或拉低音量
-  // 切歌瞬间立即断开上一首流连接，释放全部网络带宽给新歌秒开
+  // 切歌仅暂停当前音频，不再 removeAttribute('src') + load()，避免销毁 Android WebView 手势授权与误触发 error/pause
   try {
-    audio.pause();
-    audio.removeAttribute("src");
-    audio.load();
+    if (!audio.paused && !String(audio.src || "").startsWith("data:")) {
+      audio.pause();
+    }
   } catch (_) {}
   isSeeking = false; // 切歌立刻复位拖动锁，防止拖动中途切歌导致进度条永久卡死
   if (!isAutoRetry) state.streamRetryCount = 0;
   if (!fromAutoNext && !isAutoRetry) state.consecutiveFailSkips = 0;
   state.currentIndex = index;
   state.currentSong = song;
+  state.nextRandomIndex = -1;
   state.prefetchedNextKey = "";
   state.pendingResumeTime = 0;
 
@@ -990,12 +1084,15 @@ async function playQueueIndex(index, resumeTime = 0, isAutoRetry = false, fromAu
   updatePlayingRowHighlight();
   renderQueueDrawer();
 
-  // 记忆当前播放队列与曲目，重启软件可一键续听
-  saveStateDebounced({
-    lastQueue: state.queue.slice(0, 120),
-    lastIndex: Math.min(index, 119),
-    lastTime: Math.floor(resumeTime || 0),
-  });
+  // 记忆当前播放队列与曲目（拉大防抖延迟避免切歌瞬间卡主线程）
+  saveStateDebounced(
+    {
+      lastQueue: state.queue.slice(0, 120),
+      lastIndex: Math.min(index, 119),
+      lastTime: Math.floor(resumeTime || 0),
+    },
+    1000
+  );
 
   // 仅当评论抽屉处于展开状态时才立刻拉取新歌评论，避免后台切歌频繁请求触发接口限流
   state.commentSongKey = "";
@@ -1007,44 +1104,45 @@ async function playQueueIndex(index, resumeTime = 0, isAutoRetry = false, fromAu
     window.loadCommentsForSong(song, 1, false, "all");
   }
 
-  // 异步拉取精准歌词并自动补全缺失的高清封面（同时回写到歌单与收藏）
   state.lyrics = [];
   state.activeLyricIdx = -1;
   renderLyrics();
   pushDesktopLyric(-1);
-  window.api
-    .getLyric(song)
-    .then((res) => {
-      if (session !== playSessionId) return;
-      const raw = typeof res === "string" ? res : res?.rawLrc || "";
-      const foundArtwork = typeof res === "object" && res?.artwork ? res.artwork : "";
-      if (foundArtwork && !song.artwork) {
-        song.artwork = foundArtwork;
-        setCoverImg(document.getElementById("bar-cover"), foundArtwork);
-        setCoverImg(document.getElementById("stage-cover"), foundArtwork);
-        updateMediaSessionMeta(song);
-        // 回写补齐歌单/收藏里同首歌的缺失封面
-        const k = songKey(song);
-        let plDirty = false;
-        state.playlists.forEach((pl) => {
-          pl.songs.forEach((it) => {
-            if (songKey(it) === k && !it.artwork) {
-              it.artwork = foundArtwork;
-              plDirty = true;
-            }
+
+  const loadLyricLater = () => {
+    window.api
+      .getLyric(song)
+      .then((res) => {
+        if (session !== playSessionId) return;
+        const raw = typeof res === "string" ? res : res?.rawLrc || "";
+        const foundArtwork = typeof res === "object" && res?.artwork ? res.artwork : "";
+        if (foundArtwork && !song.artwork) {
+          song.artwork = foundArtwork;
+          setCoverImg(document.getElementById("bar-cover"), foundArtwork);
+          setCoverImg(document.getElementById("stage-cover"), foundArtwork);
+          updateMediaSessionMeta(song);
+          const k = songKey(song);
+          let plDirty = false;
+          state.playlists.forEach((pl) => {
+            pl.songs.forEach((it) => {
+              if (songKey(it) === k && !it.artwork) {
+                it.artwork = foundArtwork;
+                plDirty = true;
+              }
+            });
           });
-        });
-        if (plDirty) saveStateDebounced({ playlists: state.playlists });
-        refreshAllTables();
-      }
-      state.lyrics = parseLrc(raw);
-      renderLyrics();
-      pushDesktopLyric(-1);
-    })
-    .catch(() => {});
+          if (plDirty) saveStateDebounced({ playlists: state.playlists }, 1500);
+        }
+        state.lyrics = parseLrc(raw);
+        renderLyrics();
+        pushDesktopLyric(-1);
+      })
+      .catch(() => {});
+  };
 
   try {
     ensureAudioGraph();
+    // 音频直链绝对优先：先解析起播，绝不让歌词请求抢占手机 HTTP 并发线程池
     const res = await window.api.getPlayUrl(song, state.quality, { skipCache: isAutoRetry });
     if (session !== playSessionId) return; // 已被更新的切歌取代
     audio.src = res.url;
@@ -1060,35 +1158,29 @@ async function playQueueIndex(index, resumeTime = 0, isAutoRetry = false, fromAu
       },
       { once: true }
     );
-    if (state.crossfade && !audio.muted) {
+    if (state.crossfade && !audio.muted && !IS_MOBILE_ENV) {
       cancelAudioFade();
       audio.volume = 0.2;
+    } else if (!audio.muted) {
+      audio.volume = state.volume;
     }
-    await audio.play();
+    const played = await safePlayAudio(session);
     if (session !== playSessionId) return;
-    if (state.crossfade && !audio.muted) {
+    isSwitchingTrack = false;
+    if (!played) return;
+    if (state.crossfade && !audio.muted && !IS_MOBILE_ENV) {
       fadeAudioTo(state.volume, 100);
     }
     state.consecutiveFailSkips = 0;
-    // 起播 1.2 秒后静默预解析队列中下一首歌直链，手动点「下一首」实现 0ms 瞬切秒播
-    if (state.queue.length > 1) {
-      const nextIdx = (index + 1) % state.queue.length;
-      const nextSong = state.queue[nextIdx];
-      const nextK = songKey(nextSong);
-      if (nextSong && !nextSong.localPath && nextK) {
-        setTimeout(() => {
-          if (session !== playSessionId || state.prefetchedNextKey === nextK) return;
-          state.prefetchedNextKey = nextK;
-          window.api.prefetchPlayUrl(nextSong, state.quality).catch(() => {});
-        }, 1200);
-      }
-    }
-    // 若成功解析的脚本源与原绑定不同，自动更新曲目归属为实际可用的脚本源
+    // 起播后立即后台拉歌词 + 静默预解析队列下两首歌，实现手动切歌 0ms 瞬切秒播
+    setTimeout(() => {
+      if (session === playSessionId) loadLyricLater();
+    }, 180);
+    scheduleNextPrefetch(session, index);
     if (res.usedPluginId && res.usedSource && song._pluginId !== res.usedPluginId) {
       song._pluginId = res.usedPluginId;
       song._sourceId = res.usedPluginId;
       song._platform = res.usedSource;
-      refreshAllTables();
     }
     const tag = res.usedSource === "本地文件"
       ? " · 本地文件"
@@ -1103,19 +1195,23 @@ async function playQueueIndex(index, resumeTime = 0, isAutoRetry = false, fromAu
     recordRecent(song);
   } catch (err) {
     if (session !== playSessionId) return;
+    isSwitchingTrack = false;
     setPlayButtonState({ playing: false, loading: false });
-    const msg = cleanError(err);
-    document.getElementById("bar-artist").textContent = `播放失败：${msg}`;
+    const isAutoplayBlocked = String(err?.name || "") === "NotAllowedError";
+    const msg = isAutoplayBlocked ? "点击播放按钮继续收听" : cleanError(err);
+    document.getElementById("bar-artist").textContent = isAutoplayBlocked
+      ? `${song.artist || "未知歌手"} · 点击播放继续`
+      : `播放失败：${msg}`;
     showToast(msg);
-    // 队列连播遇全网失效曲目时，自动延迟跳过并播放下一首（最多连续跳过 3 首防死循环）
-    if (state.queue.length > 1 && state.consecutiveFailSkips < 3) {
+    // 队列连播遇全网失效曲目时，自动延迟跳过并播放下一首（非自动播放策略拦截才跳过）
+    if (!isAutoplayBlocked && state.queue.length > 1 && state.consecutiveFailSkips < 3) {
       state.consecutiveFailSkips += 1;
       const skipCount = state.consecutiveFailSkips;
       setTimeout(() => {
         if (session !== playSessionId) return;
         showToast(`当前曲目暂不可播，自动跳过下一首 (${skipCount}/3)`);
         playNext(true);
-      }, 1200);
+      }, 900);
     }
   }
 }
@@ -1125,6 +1221,7 @@ function playNext(auto = false) {
     if (!auto) showToast("当前播放队列为空");
     return;
   }
+  if (!auto) unlockMobileAudioGesture();
   if (auto && state.playMode === "single") {
     audio.currentTime = 0;
     audio.play().catch(() => {});
@@ -1139,6 +1236,7 @@ function playPrev() {
     showToast("当前播放队列为空");
     return;
   }
+  unlockMobileAudioGesture();
   const idx = state.currentIndex < 0 ? 0 : (state.currentIndex - 1 + state.queue.length) % state.queue.length;
   playQueueIndex(idx);
 }
@@ -1459,8 +1557,10 @@ function renderRecent() {
   });
 }
 
-function renderQueueDrawer() {
+function renderQueueDrawer(force = false) {
   document.getElementById("drawer-queue-sub").textContent = `共 ${state.queue.length} 首`;
+  const drawerEl = document.getElementById("queue-drawer");
+  if (!force && drawerEl && drawerEl.classList.contains("hidden")) return;
   const el = document.getElementById("drawer-queue-list");
   if (!state.queue.length) {
     el.innerHTML = `<div class="empty-box" style="padding:40px 10px">播放队列为空</div>`;
@@ -1555,6 +1655,15 @@ async function loadDailyRecommend(salt = 0) {
     renderTrackTable("daily-table", state.dailySongs, {
       emptyText: "暂无推荐内容，请检查网络或点击「换一批」重试",
     });
+    // 首页加载完成后后台低优先级预热前 2 首直链，打开直接点击秒播
+    if (state.dailySongs.length && !state.currentSong) {
+      state.dailySongs.slice(0, 2).forEach((s, idx) => {
+        if (!s || s.localPath) return;
+        setTimeout(() => {
+          window.api.prefetchPlayUrl(s, state.quality).catch(() => {});
+        }, 400 + idx * 600);
+      });
+    }
   } catch (err) {
     document.getElementById("daily-table").innerHTML = `<div class="empty-box">每日推荐加载失败：${escapeHtml(cleanError(err))}</div>`;
   }
@@ -2497,6 +2606,7 @@ function bindEvents() {
     drawer.classList.toggle("hidden", !open);
     queueToggleBtn.classList.toggle("active", open);
     if (open) {
+      renderQueueDrawer(true);
       document.getElementById("comments-drawer").classList.add("hidden");
       document.getElementById("comment-toggle-btn").classList.remove("active");
     }
@@ -2719,33 +2829,44 @@ function bindEvents() {
     else if (action === "toggle") document.getElementById("play-btn").click();
   });
 
-  // Audio 事件
+  // Audio 事件（严格过滤静音解锁帧与切歌中状态，防止误显示暂停或触发重入错误）
   audio.addEventListener("play", () => {
+    if (String(audio.src || "").startsWith("data:")) return;
+    mobileAudioUnlocked = true;
     setPlayButtonState({ playing: true, loading: false });
     pushDesktopLyric();
     syncStageWaveLoop();
     if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "playing";
   });
   audio.addEventListener("pause", () => {
+    if (isSwitchingTrack || String(audio.src || "").startsWith("data:")) return;
     setPlayButtonState({ playing: false, loading: false });
     pushDesktopLyric();
     if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "paused";
-    if (audio.currentTime > 1) saveStateDebounced({ lastTime: Math.floor(audio.currentTime) });
+    if (audio.currentTime > 1) saveStateDebounced({ lastTime: Math.floor(audio.currentTime) }, 1000);
   });
   audio.addEventListener("waiting", () => {
+    if (String(audio.src || "").startsWith("data:")) return;
     if (!audio.paused) setPlayButtonState({ playing: true, loading: true });
   });
-  audio.addEventListener("playing", () => setPlayButtonState({ playing: true, loading: false }));
+  audio.addEventListener("playing", () => {
+    if (String(audio.src || "").startsWith("data:")) return;
+    isSwitchingTrack = false;
+    setPlayButtonState({ playing: true, loading: false });
+  });
   audio.addEventListener("error", () => {
-    // 播放中途若因上游 CDN 断开或直链过期出错，自动原地重新取链续播（最多 2 次）
+    // 切歌瞬间、空 src 或静音解锁帧触发的 error 一律忽略，杜绝误打断正常切歌
+    const curSrc = audio.getAttribute("src") || "";
+    if (isSwitchingTrack || !curSrc || curSrc.startsWith("data:")) return;
     if (!state.currentSong || state.currentSong.localPath || state.currentIndex < 0) return;
     if (state.streamRetryCount >= 2) return;
     const resumeAt = audio.currentTime > 1 ? audio.currentTime : 0;
     state.streamRetryCount += 1;
     showToast(`音频流波动，正在自动续播 (${state.streamRetryCount}/2)...`);
-    playQueueIndex(state.currentIndex, resumeAt, true);
+    playQueueIndex(state.currentIndex, resumeAt, true, true);
   });
   audio.addEventListener("ended", () => {
+    if (isSwitchingTrack || String(audio.src || "").startsWith("data:")) return;
     if (state.sleepMode === "track") {
       setSleepTimer("0");
       showToast("本曲已播完，睡眠定时已自动暂停播放");

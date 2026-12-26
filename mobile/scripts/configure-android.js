@@ -384,6 +384,13 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(SakuraOTAPlugin.class);
         super.onCreate(savedInstanceState);
         unlockMaxRefreshRate();
+        // 允许异步切歌与后台自动连播免手势直接播放，彻底避免点击下一首被 WebView 拦截暂停
+        try {
+            if (this.bridge != null && this.bridge.getWebView() != null) {
+                this.bridge.getWebView().getSettings().setMediaPlaybackRequiresUserGesture(false);
+            }
+        } catch (Exception ignored) {
+        }
 
         // 启动检测已验证或待验证的热更新包（若上次启动白屏崩溃未上报 markReady 则自动回滚内置版）
         try {
