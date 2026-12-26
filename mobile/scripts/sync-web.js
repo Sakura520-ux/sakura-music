@@ -46,11 +46,15 @@ const metaJs = `window.__SAKURA_MOBILE_META__ = ${JSON.stringify(
 )};\n`;
 fs.writeFileSync(path.join(wwwDir, "mobile-meta.js"), metaJs, "utf8");
 
-// 5. 基于桌面端 index.html 自动注入移动端 viewport、mobile-ui.css 与 mobile-bridge.js（先于 app.js 注入 window.api）
+// 5. 基于桌面端 index.html 自动注入静态 class="is-mobile"（杜绝首帧桌面宽视口撑大 WebView）、viewport、mobile-ui.css 与 mobile-bridge.js
 let html = fs.readFileSync(path.join(rendererDir, "index.html"), "utf8");
 html = html.replace(
+  /<html([^>]*)>/i,
+  (m, attrs) => (/\bclass=/i.test(attrs) ? m : `<html class="is-mobile"${attrs}>`)
+);
+html = html.replace(
   /<meta name="viewport"[^>]*>/i,
-  '<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />'
+  '<meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />'
 );
 html = html.replace(
   '<link rel="stylesheet" href="styles.css" />',

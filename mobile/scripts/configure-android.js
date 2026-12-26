@@ -751,10 +751,17 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(SakuraOTAPlugin.class);
         super.onCreate(savedInstanceState);
         unlockMaxRefreshRate();
-        // 允许异步切歌与后台自动连播免手势直接播放，彻底避免点击下一首被 WebView 拦截暂停
+        // 允许异步切歌与后台自动连播免手势直接播放，并锁死 WebView 1:1 视口与字号防止被系统缩放撑出屏幕
         try {
             if (this.bridge != null && this.bridge.getWebView() != null) {
-                this.bridge.getWebView().getSettings().setMediaPlaybackRequiresUserGesture(false);
+                android.webkit.WebSettings ws = this.bridge.getWebView().getSettings();
+                ws.setMediaPlaybackRequiresUserGesture(false);
+                ws.setUseWideViewPort(true);
+                ws.setLoadWithOverviewMode(true);
+                ws.setSupportZoom(false);
+                ws.setBuiltInZoomControls(false);
+                ws.setDisplayZoomControls(false);
+                ws.setTextZoom(100);
             }
         } catch (Exception ignored) {
         }
