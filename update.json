@@ -1,0 +1,56 @@
+{
+  "version": "1.0.15",
+  "pubDate": "2026-12-26T15:23:42.955Z",
+  "file": "Sakura-Setup-1.0.15.exe",
+  "downloadUrl": "https://github.com/Sakura520-ux/sakura-music/releases/download/v1.0.15/Sakura-Setup-1.0.15.exe",
+  "cnDownloadUrl": "",
+  "size": 83319665,
+  "sha256": "3016fd68027f6f408cdecf6def2ea0caab09668afc11419def77a56b0d271c1e",
+  "androidFile": "Sakura-1.0.15.apk",
+  "androidDownloadUrl": "https://github.com/Sakura520-ux/sakura-music/releases/download/v1.0.15/Sakura-1.0.15.apk",
+  "cnAndroidDownloadUrl": "",
+  "androidCdnUrls": [
+    "https://jsdelivr.b-cdn.net/gh/Sakura520-ux/sakura-music@ota-v1.0.15/Sakura-latest.apk",
+    "https://testingcf.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.15/Sakura-latest.apk",
+    "https://gcore.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.15/Sakura-latest.apk",
+    "https://cdn.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.15/Sakura-latest.apk",
+    "https://fastly.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.15/Sakura-latest.apk"
+  ],
+  "androidSize": 3470223,
+  "androidSha256": "f02268a2918764f980f74b640d0961bbb307856f59bd1c5e2718ed611c5c0173",
+  "ota": {
+    "webVersion": "1.0.15",
+    "minNativeVersion": "1.0.15",
+    "cdnRef": "ota-v1.0.15",
+    "desktop": {
+      "url": "https://github.com/Sakura520-ux/sakura-music/releases/download/v1.0.15/ota-desktop.json",
+      "cdnUrls": [
+        "https://jsdelivr.b-cdn.net/gh/Sakura520-ux/sakura-music@ota-v1.0.15/ota-desktop.json",
+        "https://testingcf.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.15/ota-desktop.json",
+        "https://gcore.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.15/ota-desktop.json",
+        "https://cdn.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.15/ota-desktop.json",
+        "https://fastly.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.15/ota-desktop.json"
+      ],
+      "minNativeVersion": "1.0.11",
+      "sha256": "9ad015d03fb85b5afc09e622e858793195e1700659d835fd39743a6beb7152c3",
+      "size": 411205
+    },
+    "mobile": {
+      "url": "https://github.com/Sakura520-ux/sakura-music/releases/download/v1.0.15/ota-mobile.json",
+      "cdnUrls": [
+        "https://jsdelivr.b-cdn.net/gh/Sakura520-ux/sakura-music@ota-v1.0.15/ota-mobile.json",
+        "https://testingcf.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.15/ota-mobile.json",
+        "https://gcore.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.15/ota-mobile.json",
+        "https://cdn.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.15/ota-mobile.json",
+        "https://fastly.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.15/ota-mobile.json"
+      ],
+      "minNativeVersion": "1.0.15",
+      "sha256": "eeba198c7887647a1185a853cca8dfe1f924d283da2c26e2f116ec4b5e1b5a74",
+      "size": 523409
+    }
+  },
+  "force": true,
+  "sourcesVersion": "1.0.15-core",
+  "sources": [],
+  "notes": "1. 彻底根治手机版画面右侧被裁切 1/4（底栏只显示3个Tab、设置与右侧按钮掉出屏幕）的问题：移除导致 2K/1.5K 机型显示比例错乱的原生 preferredDisplayModeId 强切逻辑，恢复系统原生分辨率自动适配；2. 手机版锁定纯竖屏，彻底禁止重力感应误触发横屏；3. 新增全机型动态可视视口自动适配（320px 小屏至大屏与分屏均严丝合缝，永不溢屏）；4. 本次包含 Android 原生层修复，手机打开后将在软件内自动下载 3.4MB 新包并原地覆盖升级（不丢歌单与收藏）。"
+}
