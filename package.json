@@ -6,8 +6,8 @@
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",
-    "build": "electron-builder --win nsis && node scripts/gen-update-manifest.js",
-    "build:portable": "electron-builder --win portable"
+    "build": "electron-builder --win nsis --publish never && node scripts/gen-update-manifest.js",
+    "build:portable": "electron-builder --win portable --publish never"
   },
   "dependencies": {
     "axios": "^1.7.9",
