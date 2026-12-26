@@ -1862,6 +1862,10 @@
     // Android 物理返回键智能逐层收起（弹窗 -> 菜单 -> 抽屉 -> 全屏舞台 -> 页面历史栈返回 -> 退到后台）
     if (CapApp && typeof CapApp.addListener === "function") {
       CapApp.addListener("backButton", () => {
+        const updModal = document.getElementById("updater-modal");
+        if (updModal && !updModal.classList.contains("hidden") && updModal.classList.contains("force-update")) {
+          return; // 强制更新弹窗禁止物理返回键跳过
+        }
         const modals = [
           "admin-auth-modal", "updater-modal", "import-pl-modal", "replace-src-modal",
           "prompt-modal", "pick-pl-modal", "vars-modal", "context-menu",

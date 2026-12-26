@@ -254,7 +254,7 @@ jobs:
                   ? { url: `${base}/${otaMob}`, sha256: sha(otaMob), size: sz(otaMob) }
                   : null
               },
-              force: false,
+              force: true,
               sourcesVersion: `${ver}-core`,
               sources: [],
               notes

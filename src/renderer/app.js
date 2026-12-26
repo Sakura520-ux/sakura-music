@@ -2957,7 +2957,8 @@ function bindEvents() {
       closePrompt();
       document.getElementById("pick-pl-modal").classList.add("hidden");
       document.getElementById("vars-modal").classList.add("hidden");
-      document.getElementById("updater-modal").classList.add("hidden");
+      const updEl = document.getElementById("updater-modal");
+      if (updEl && !updEl.classList.contains("force-update")) updEl.classList.add("hidden");
       document.getElementById("admin-auth-modal").classList.add("hidden");
       document.getElementById("comments-drawer").classList.add("hidden");
       document.getElementById("comment-toggle-btn").classList.remove("active");
@@ -3646,7 +3647,28 @@ function bindEvents() {
   const upbTitle = document.getElementById("upb-title");
   const upbSub = document.getElementById("upb-sub");
 
+  const updaterCloseBtn = document.getElementById("updater-close");
+  const updaterTitleEl = updaterModal.querySelector(".modal-head h3");
+  const updaterAutoLabel = updaterAutoToggle.closest(".switch-label");
   let updaterPhase = "idle"; // idle | available | downloading | downloaded | ota-ready
+  let isForceUpdating = false;
+
+  const setForceUpdateMode = (forced, latestVer = "") => {
+    isForceUpdating = Boolean(forced);
+    updaterModal.classList.toggle("force-update", isForceUpdating);
+    if (updaterCloseBtn) updaterCloseBtn.classList.toggle("hidden", isForceUpdating);
+    if (updaterAutoLabel) updaterAutoLabel.classList.toggle("hidden", isForceUpdating);
+    if (updaterCheckBtn) updaterCheckBtn.classList.toggle("hidden", isForceUpdating);
+    if (updaterTitleEl) {
+      updaterTitleEl.textContent = isForceUpdating
+        ? `发现新版本${latestVer ? ` v${latestVer}` : ""} · 请升级`
+        : "版本与实时推送更新";
+    }
+    if (isForceUpdating) {
+      pushBanner.classList.add("hidden");
+      updaterModal.classList.remove("hidden");
+    }
+  };
 
   const applyUpdaterStatus = (data) => {
     if (!data) return;
@@ -3662,12 +3684,14 @@ function bindEvents() {
       updaterCheckBtn.disabled = true;
     } else if (data.state === "unconfigured") {
       updaterPhase = "idle";
+      setForceUpdateMode(false);
       updaterBadge.textContent = "未配置源";
       updaterStatusText.textContent = data.message;
       updaterActionBtn.classList.add("hidden");
       updaterCheckBtn.disabled = false;
     } else if (data.state === "latest") {
       updaterPhase = "idle";
+      setForceUpdateMode(false);
       updaterNavBtn.classList.remove("has-update");
       updaterBadge.textContent = "已是最新";
       updaterStatusText.textContent = data.message || `当前已是最新版本 v${data.currentVersion}`;
@@ -3679,73 +3703,68 @@ function bindEvents() {
       updaterPhase = "ota-ready";
       updaterNavBtn.classList.add("has-update");
       updaterVerBadge.textContent = `热更 v${data.latestVersion}`;
-      updaterBadge.textContent = "热更就绪";
-      updaterStatusText.textContent = `新版本 v${data.latestVersion} 已在后台静默同步完成（免下载安装包），点击即可 1 秒内生效`;
+      updaterBadge.textContent = "必须更新";
+      updaterStatusText.textContent = `新版本 v${data.latestVersion} 已准备就绪（软件内 1 秒无感升级，无需下载安装包）`;
       if (data.notes) {
         updaterNotesBox.textContent = data.notes;
         updaterNotesBox.classList.remove("hidden");
       }
       updaterProgWrap.classList.add("hidden");
       updaterProgText.classList.add("hidden");
-      updaterActionBtn.textContent = "立即生效（免重装）";
+      updaterActionBtn.textContent = "立即更新（免重装）";
       updaterActionBtn.disabled = false;
       updaterActionBtn.classList.remove("hidden");
       updaterCheckBtn.disabled = false;
-      if (data.silentPush) {
-        upbTitle.textContent = `v${data.latestVersion} 热更新已就绪`;
-        upbSub.textContent = "已在后台静默同步完成（免下载安装包）";
-        document.getElementById("upb-now-btn").textContent = "立即生效";
-        pushBanner.classList.remove("hidden");
-      }
+      setForceUpdateMode(true, data.latestVersion);
     } else if (data.state === "available") {
       updaterPhase = "available";
       updaterNavBtn.classList.add("has-update");
       updaterVerBadge.textContent = `NEW v${data.latestVersion}`;
-      updaterBadge.textContent = `发现 v${data.latestVersion}`;
-      updaterStatusText.textContent = `发现底层大版本 v${data.latestVersion}，覆盖安装将自动保留你的全部音乐源与歌单`;
+      updaterBadge.textContent = "必须更新";
+      updaterStatusText.textContent = `新版本 v${data.latestVersion} 已发布，点击下方按钮在软件内直接下载并覆盖安装（歌单与收藏自动保留）`;
       if (data.notes) {
         updaterNotesBox.textContent = data.notes;
         updaterNotesBox.classList.remove("hidden");
       }
-      updaterActionBtn.textContent = "下载并安装";
+      updaterActionBtn.textContent = "立即下载并安装";
       updaterActionBtn.disabled = false;
       updaterActionBtn.classList.remove("hidden");
       updaterCheckBtn.disabled = false;
-      if (data.silentPush) {
-        upbTitle.textContent = `发现新版本 v${data.latestVersion}`;
-        upbSub.textContent = (data.notes || "点击立即下载并升级").split(/\r?\n/)[0].slice(0, 42);
-        document.getElementById("upb-now-btn").textContent = "立即更新";
-        pushBanner.classList.remove("hidden");
-      }
+      setForceUpdateMode(true, data.latestVersion);
     } else if (data.state === "downloading") {
       updaterPhase = "downloading";
+      setForceUpdateMode(true, data.latestVersion);
       updaterBadge.textContent = `下载中 ${data.percent || 0}%`;
       updaterProgWrap.classList.remove("hidden");
       updaterProgBar.style.width = `${data.percent || 0}%`;
       updaterProgText.classList.remove("hidden");
       const speedTxt = data.speed > 0 ? ` · ${formatBytes(data.speed)}/s` : "";
       const sizeTxt = data.total ? `${formatBytes(data.received)} / ${formatBytes(data.total)}` : formatBytes(data.received);
-      updaterProgText.textContent = `正在下载新版安装包：${data.percent || 0}% (${sizeTxt}${speedTxt})`;
+      updaterProgText.textContent = `正在软件内高速下载：${data.percent || 0}% (${sizeTxt}${speedTxt})`;
       updaterActionBtn.disabled = true;
       updaterActionBtn.textContent = `下载中 ${data.percent || 0}%`;
       updaterActionBtn.classList.remove("hidden");
     } else if (data.state === "downloaded") {
       updaterPhase = "downloaded";
+      setForceUpdateMode(true, data.latestVersion);
       updaterBadge.textContent = "校验通过";
       updaterProgWrap.classList.remove("hidden");
       updaterProgBar.style.width = "100%";
       updaterProgText.classList.remove("hidden");
-      updaterProgText.textContent = "安装包已下载并通过完整性校验，点击下方按钮立即启动安装升级";
+      updaterProgText.textContent = data.message || "安装包已下载并通过完整性校验，点击下方按钮立即安装升级";
       updaterActionBtn.disabled = false;
-      updaterActionBtn.textContent = "立即重启安装";
+      updaterActionBtn.textContent = "立即安装升级";
       updaterActionBtn.classList.remove("hidden");
       pushBanner.classList.add("hidden");
-      showToast(`新版本 v${data.latestVersion} 已就绪，点击「立即重启安装」完成升级`);
     } else if (data.state === "error") {
       updaterBadge.textContent = "检测异常";
       updaterStatusText.textContent = `更新异常：${data.message || "网络请求失败"}`;
       updaterCheckBtn.disabled = false;
       updaterActionBtn.disabled = false;
+      if (isForceUpdating) {
+        updaterActionBtn.textContent = "重新下载更新";
+        updaterActionBtn.classList.remove("hidden");
+      }
     }
   };
 
@@ -3782,7 +3801,10 @@ function bindEvents() {
       window.api.checkForUpdates("").catch(() => {});
     });
   }
-  document.getElementById("updater-close").addEventListener("click", () => updaterModal.classList.add("hidden"));
+  document.getElementById("updater-close").addEventListener("click", () => {
+    if (isForceUpdating) return;
+    updaterModal.classList.add("hidden");
+  });
   document.getElementById("upb-later-btn").addEventListener("click", () => pushBanner.classList.add("hidden"));
   document.getElementById("upb-now-btn").addEventListener("click", async () => {
     pushBanner.classList.add("hidden");
