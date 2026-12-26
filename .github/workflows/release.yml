@@ -51,16 +51,21 @@ jobs:
         with:
           node-version: 20
       - name: 写入版本号与当前仓库推送源
-        shell: pwsh
+        shell: bash
+        env:
+          BUILD_VER: ${{ needs.meta.outputs.version }}
+          REPO_URL: https://github.com/${{ github.repository }}
         run: |
-          $ver = "${{ needs.meta.outputs.version }}"
-          $repoUrl = "https://github.com/${{ github.repository }}"
-          $pkg = Get-Content package.json -Raw | ConvertFrom-Json
-          $pkg.version = $ver
-          $pkg | ConvertTo-Json -Depth 10 | Set-Content package.json -Encoding UTF8
-          $upd = Get-Content src/updater.js -Raw
-          $upd = $upd -replace 'const DEFAULT_UPDATE_FEED_URL = "[^"]*";', "const DEFAULT_UPDATE_FEED_URL = `"$repoUrl`";"
-          Set-Content src/updater.js $upd -Encoding UTF8
+          rm -f .npmrc
+          node -e '
+            const fs = require("fs");
+            const p = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            p.version = process.env.BUILD_VER;
+            fs.writeFileSync("package.json", JSON.stringify(p, null, 2), "utf8");
+            let s = fs.readFileSync("src/updater.js", "utf8");
+            s = s.replace(/const DEFAULT_UPDATE_FEED_URL = "[^"]*";/, `const DEFAULT_UPDATE_FEED_URL = "${process.env.REPO_URL}";`);
+            fs.writeFileSync("src/updater.js", s, "utf8");
+          '
       - name: 安装桌面端依赖
         run: npm install
       - name: 打包 Windows NSIS 中文安装包
@@ -88,11 +93,20 @@ jobs:
           distribution: temurin
           java-version: 17
       - name: 写入版本号与当前仓库推送源
+        env:
+          BUILD_VER: ${{ needs.meta.outputs.version }}
+          REPO_URL: https://github.com/${{ github.repository }}
         run: |
-          VER="${{ needs.meta.outputs.version }}"
-          REPO_URL="https://github.com/${{ github.repository }}"
-          node -e "const fs=require('fs'); const p=JSON.parse(fs.readFileSync('package.json','utf8')); p.version='$VER'; fs.writeFileSync('package.json',JSON.stringify(p,null,2));"
-          node -e "const fs=require('fs'); let s=fs.readFileSync('src/updater.js','utf8'); s=s.replace(/const DEFAULT_UPDATE_FEED_URL = \"[^\"]*\";/, 'const DEFAULT_UPDATE_FEED_URL = \"$REPO_URL\";'); fs.writeFileSync('src/updater.js',s);"
+          rm -f .npmrc
+          node -e '
+            const fs = require("fs");
+            const p = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            p.version = process.env.BUILD_VER;
+            fs.writeFileSync("package.json", JSON.stringify(p, null, 2), "utf8");
+            let s = fs.readFileSync("src/updater.js", "utf8");
+            s = s.replace(/const DEFAULT_UPDATE_FEED_URL = "[^"]*";/, `const DEFAULT_UPDATE_FEED_URL = "${process.env.REPO_URL}";`);
+            fs.writeFileSync("src/updater.js", s, "utf8");
+          '
       - name: 安装移动端 Capacitor 依赖并生成 Android 工程
         working-directory: mobile
         run: |
@@ -143,12 +157,15 @@ jobs:
           path: release-assets
           merge-multiple: true
       - name: 合并生成双端统一 update.json 清单
+        env:
+          BUILD_VER: ${{ needs.meta.outputs.version }}
+          RELEASE_NOTES: ${{ needs.meta.outputs.notes }}
         run: |
           node -e '
             const fs = require("fs");
             const crypto = require("crypto");
-            const ver = "${{ needs.meta.outputs.version }}";
-            const notes = `${{ needs.meta.outputs.notes }}`;
+            const ver = process.env.BUILD_VER;
+            const notes = process.env.RELEASE_NOTES || `Sakura v${ver}`;
             const dir = "release-assets";
             const exeName = `Sakura-Setup-${ver}.exe`;
             const apkName = `Sakura-${ver}.apk`;
