@@ -233,15 +233,26 @@ jobs:
             const otaMob = "ota-mobile.json";
             const sha = (f) => crypto.createHash("sha256").update(fs.readFileSync(`${dir}/${f}`)).digest("hex");
             const sz = (f) => fs.statSync(`${dir}/${f}`).size;
+            const cdnHosts = [
+              "https://jsdelivr.b-cdn.net",
+              "https://testingcf.jsdelivr.net",
+              "https://gcore.jsdelivr.net",
+              "https://cdn.jsdelivr.net",
+              "https://fastly.jsdelivr.net",
+            ];
+            const androidCdnUrls = cdnHosts.map((h) => `${h}/gh/${process.env.REPO_SLUG}@ota-dist/Sakura-latest.apk`);
             const manifest = {
               version: ver,
               pubDate: new Date().toISOString(),
               file: exeName,
               downloadUrl: `${base}/${exeName}`,
+              cnDownloadUrl: process.env.CN_EXE_URL || "",
               size: sz(exeName),
               sha256: sha(exeName),
               androidFile: apkName,
               androidDownloadUrl: `${base}/${apkName}`,
+              cnAndroidDownloadUrl: process.env.CN_APK_URL || "",
+              androidCdnUrls,
               androidSize: sz(apkName),
               androidSha256: sha(apkName),
               ota: {
@@ -279,7 +290,7 @@ jobs:
             release-assets/ota-desktop.json
             release-assets/ota-mobile.json
             release-assets/update.json
-      - name: 同步发布国内免梯 CDN 热更新通道（ota-dist 分支 + jsDelivr 缓存刷新）
+      - name: 同步发布国内免梯商业 CDN 通道（ota-dist 分支：热更包 + 3.4MB APK 满速直出 + 缓存刷新）
         env:
           BUILD_VER: ${{ needs.meta.outputs.version }}
           REPO_SLUG: ${{ github.repository }}
@@ -289,13 +300,15 @@ jobs:
           cp -f release-assets/update.json ota-cdn-repo/update.json
           cp -f release-assets/ota-desktop.json ota-cdn-repo/ota-desktop.json
           cp -f release-assets/ota-mobile.json ota-cdn-repo/ota-mobile.json
+          cp -f "release-assets/Sakura-${BUILD_VER}.apk" ota-cdn-repo/Sakura-latest.apk
           cd ota-cdn-repo
           git init -b ota-dist
           git config user.name "sakura-release-bot"
           git config user.email "bot@sakura.local"
-          git add update.json ota-desktop.json ota-mobile.json
+          git add update.json ota-desktop.json ota-mobile.json Sakura-latest.apk
           git commit -m "chore(ota): publish CDN channel v${BUILD_VER}"
           git push --force "https://x-access-token:${GH_TOKEN}@github.com/${REPO_SLUG}.git" ota-dist:ota-dist
           curl -fsSL "https://purge.jsdelivr.net/gh/${REPO_SLUG}@ota-dist/update.json" || true
           curl -fsSL "https://purge.jsdelivr.net/gh/${REPO_SLUG}@ota-dist/ota-desktop.json" || true
           curl -fsSL "https://purge.jsdelivr.net/gh/${REPO_SLUG}@ota-dist/ota-mobile.json" || true
+          curl -fsSL "https://purge.jsdelivr.net/gh/${REPO_SLUG}@ota-dist/Sakura-latest.apk" || true

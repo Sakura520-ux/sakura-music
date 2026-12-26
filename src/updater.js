@@ -16,22 +16,31 @@ try {
 
 const DEFAULT_UPDATE_FEED_URL = ""; // 可在打包前写入固定更新源，也可在软件「版本与更新」中随时热修改
 
-// 国内免梯高速镜像与系统代理自适应网络工具
-function buildGithubMirrorUrls(rawUrl, ghOwnerRepo = null, otaFileName = "") {
+// 国内免梯实测可用商业 CDN 节点（5 条独立 Anycast 线路）与系统代理自适应网络工具
+const CDN_HOSTS = [
+  "https://jsdelivr.b-cdn.net",
+  "https://testingcf.jsdelivr.net",
+  "https://gcore.jsdelivr.net",
+  "https://cdn.jsdelivr.net",
+  "https://fastly.jsdelivr.net",
+];
+
+function buildGithubMirrorUrls(rawUrl, ghOwnerRepo = null, otaFileName = "", extraPrimaryUrls = []) {
   const urls = [];
   const pushUniq = (u) => {
     if (u && !urls.includes(u)) urls.push(u);
   };
+  for (const u of extraPrimaryUrls || []) pushUniq(u);
   if (ghOwnerRepo && otaFileName) {
     const { owner, repo } = ghOwnerRepo;
-    pushUniq(`https://fastly.jsdelivr.net/gh/${owner}/${repo}@ota-dist/${otaFileName}`);
-    pushUniq(`https://gcore.jsdelivr.net/gh/${owner}/${repo}@ota-dist/${otaFileName}`);
-    pushUniq(`https://cdn.jsdelivr.net/gh/${owner}/${repo}@ota-dist/${otaFileName}`);
+    for (const h of CDN_HOSTS) {
+      pushUniq(`${h}/gh/${owner}/${repo}@ota-dist/${otaFileName}`);
+    }
   }
   if (/^https?:\/\/github\.com\//i.test(rawUrl)) {
+    pushUniq(rawUrl);
     pushUniq(`https://ghfast.top/${rawUrl}`);
     pushUniq(`https://gh-proxy.com/${rawUrl}`);
-    pushUniq(rawUrl);
   } else {
     pushUniq(rawUrl);
   }
@@ -101,6 +110,7 @@ function parseManifestObject(obj, baseUrl) {
     version: normalizeVersion(obj.version || "0.0.0"),
     notes: String(obj.notes || obj.changelog || "新版本已发布，推荐升级体验。").trim(),
     downloadUrl: dlUrl,
+    cnDownloadUrl: resolveDownloadUrl(obj.cnDownloadUrl || "", baseUrl),
     sha256: String(obj.sha256 || "").trim().toLowerCase(),
     size: Number(obj.size) || 0,
     pubDate: String(obj.pubDate || obj.releaseDate || ""),
@@ -154,10 +164,7 @@ async function fetchUpdateManifest(feedUrl) {
     const releaseLatestJson = `https://github.com/${owner}/${repo}/releases/latest/download/update.json`;
     const ts = Date.now();
     const candidates = [
-      `https://ghfast.top/${releaseLatestJson}?_t=${ts}`,
-      `https://gh-proxy.com/${releaseLatestJson}?_t=${ts}`,
-      `https://fastly.jsdelivr.net/gh/${owner}/${repo}@ota-dist/update.json?_t=${ts}`,
-      `https://gcore.jsdelivr.net/gh/${owner}/${repo}@ota-dist/update.json?_t=${ts}`,
+      ...CDN_HOSTS.map((h) => `${h}/gh/${owner}/${repo}@ota-dist/update.json?_t=${ts}`),
       `${releaseLatestJson}?_t=${ts}`,
     ];
 
@@ -335,7 +342,7 @@ async function downloadSingleUrlWithSha256(targetUrl, destPath, onProgress) {
 
 async function downloadFileWithSha256(targetUrl, destPath, onProgress, opts = {}) {
   const gh = parseOwnerRepoFromUrl(targetUrl);
-  const candidates = buildGithubMirrorUrls(targetUrl, gh, opts.otaFileName || "");
+  const candidates = buildGithubMirrorUrls(targetUrl, gh, opts.otaFileName || "", opts.extraPrimaryUrls || []);
   let lastErr = null;
   for (const url of candidates) {
     try {
@@ -708,7 +715,10 @@ class LiveUpdater {
             speed: p.speed,
           });
         },
-        { expectedSha256: target.sha256 || "" }
+        {
+          expectedSha256: target.sha256 || "",
+          extraPrimaryUrls: target.cnDownloadUrl ? [target.cnDownloadUrl] : [],
+        }
       );
 
       if (target.sha256 && res.sha256 !== String(target.sha256).toLowerCase()) {

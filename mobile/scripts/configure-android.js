@@ -287,9 +287,9 @@ public class SakuraOTAPlugin extends Plugin {
             URL url = new URL(currentUrl);
             conn = (HttpURLConnection) url.openConnection();
             conn.setInstanceFollowRedirects(false);
-            conn.setConnectTimeout(15000);
-            conn.setReadTimeout(25000);
-            conn.setRequestProperty("User-Agent", "Sakura-Android-Updater/1.1");
+            conn.setConnectTimeout(9000);
+            conn.setReadTimeout(12000);
+            conn.setRequestProperty("User-Agent", "Sakura-Android-Updater/1.2");
             int code = conn.getResponseCode();
             if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                 String loc = conn.getHeaderField("Location");

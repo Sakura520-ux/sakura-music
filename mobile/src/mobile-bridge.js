@@ -897,18 +897,27 @@
     return false;
   }
 
-  function buildMobileMirrorUrls(rawUrl, owner = "", repo = "", otaFileName = "") {
+  const MOBILE_CDN_HOSTS = [
+    "https://jsdelivr.b-cdn.net",
+    "https://testingcf.jsdelivr.net",
+    "https://gcore.jsdelivr.net",
+    "https://cdn.jsdelivr.net",
+    "https://fastly.jsdelivr.net",
+  ];
+
+  function buildMobileMirrorUrls(rawUrl, owner = "", repo = "", otaFileName = "", extraPrimary = []) {
     const out = [];
     const add = (u) => { if (u && !out.includes(u)) out.push(u); };
+    for (const u of extraPrimary || []) add(u);
     if (owner && repo && otaFileName) {
-      add(`https://fastly.jsdelivr.net/gh/${owner}/${repo}@ota-dist/${otaFileName}`);
-      add(`https://gcore.jsdelivr.net/gh/${owner}/${repo}@ota-dist/${otaFileName}`);
-      add(`https://cdn.jsdelivr.net/gh/${owner}/${repo}@ota-dist/${otaFileName}`);
+      for (const h of MOBILE_CDN_HOSTS) {
+        add(`${h}/gh/${owner}/${repo}@ota-dist/${otaFileName}`);
+      }
     }
     if (/^https?:\/\/github\.com\//i.test(rawUrl)) {
+      add(rawUrl);
       add(`https://ghfast.top/${rawUrl}`);
       add(`https://gh-proxy.com/${rawUrl}`);
-      add(rawUrl);
     } else {
       add(rawUrl);
     }
@@ -989,10 +998,7 @@
         const relJson = `https://github.com/${owner}/${repo}/releases/latest/download/update.json`;
         const ts = Date.now();
         const candidates = [
-          `https://ghfast.top/${relJson}?_t=${ts}`,
-          `https://gh-proxy.com/${relJson}?_t=${ts}`,
-          `https://fastly.jsdelivr.net/gh/${owner}/${repo}@ota-dist/update.json?_t=${ts}`,
-          `https://gcore.jsdelivr.net/gh/${owner}/${repo}@ota-dist/update.json?_t=${ts}`,
+          ...MOBILE_CDN_HOSTS.map((h) => `${h}/gh/${owner}/${repo}@ota-dist/update.json?_t=${ts}`),
           `${relJson}?_t=${ts}`,
         ];
         const hits = [];
@@ -1032,6 +1038,8 @@
             version: tagVer,
             notes: String(bestUj.notes || "新版本优化与问题修复").trim(),
             downloadUrl: bestUj.androidDownloadUrl || "",
+            cnDownloadUrl: bestUj.cnAndroidDownloadUrl || "",
+            cdnUrls: Array.isArray(bestUj.androidCdnUrls) ? bestUj.androidCdnUrls : [],
             sha256: String(bestUj.androidSha256 || "").trim().toLowerCase(),
             size: Number(bestUj.androidSize || 0),
             ota: bestUj.ota || null,
@@ -1969,7 +1977,18 @@
       if (!latestUpdateInfo?.downloadUrl) throw new Error("未获取到新版 APK 下载地址");
       const effectiveVer = compareVer(activeWebVer, activeNativeVer) > 0 ? activeWebVer : activeNativeVer;
       const targetVer = latestUpdateInfo.version || "latest";
-      const urls = buildMobileMirrorUrls(latestUpdateInfo.downloadUrl);
+      const ghMatch = String(latestUpdateInfo.downloadUrl).match(/^https?:\/\/github\.com\/([^/\s]+)\/([^/\s#?]+)/i);
+      const extraPrimary = [
+        ...(latestUpdateInfo.cnDownloadUrl ? [latestUpdateInfo.cnDownloadUrl] : []),
+        ...(Array.isArray(latestUpdateInfo.cdnUrls) ? latestUpdateInfo.cdnUrls : []),
+      ];
+      const urls = buildMobileMirrorUrls(
+        latestUpdateInfo.downloadUrl,
+        ghMatch ? ghMatch[1] : "",
+        ghMatch ? ghMatch[2] : "",
+        "Sakura-latest.apk",
+        extraPrimary
+      );
 
       // 优先走 Android 原生应用内直下 + 一键唤起系统安装器（不再跳去外部浏览器！）
       if (CapOta && typeof CapOta.downloadAndInstallApk === "function") {
