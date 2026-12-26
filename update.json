@@ -1,0 +1,54 @@
+{
+  "version": "1.0.14",
+  "pubDate": "2026-12-26T15:04:05.247Z",
+  "file": "Sakura-Setup-1.0.14.exe",
+  "downloadUrl": "https://github.com/Sakura520-ux/sakura-music/releases/download/v1.0.14/Sakura-Setup-1.0.14.exe",
+  "cnDownloadUrl": "",
+  "size": 83321544,
+  "sha256": "9eff3a46a81d10dba2a08f1d12a84119b460edeeffd6dc08860660584689bd95",
+  "androidFile": "Sakura-1.0.14.apk",
+  "androidDownloadUrl": "https://github.com/Sakura520-ux/sakura-music/releases/download/v1.0.14/Sakura-1.0.14.apk",
+  "cnAndroidDownloadUrl": "",
+  "androidCdnUrls": [
+    "https://jsdelivr.b-cdn.net/gh/Sakura520-ux/sakura-music@ota-v1.0.14/Sakura-latest.apk",
+    "https://testingcf.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.14/Sakura-latest.apk",
+    "https://gcore.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.14/Sakura-latest.apk",
+    "https://cdn.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.14/Sakura-latest.apk",
+    "https://fastly.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.14/Sakura-latest.apk"
+  ],
+  "androidSize": 3470785,
+  "androidSha256": "2ab84b82e96ae8f50939a7092899528100b7ddbe32cbbc2325752008aee180fc",
+  "ota": {
+    "webVersion": "1.0.14",
+    "minNativeVersion": "1.0.11",
+    "cdnRef": "ota-v1.0.14",
+    "desktop": {
+      "url": "https://github.com/Sakura520-ux/sakura-music/releases/download/v1.0.14/ota-desktop.json",
+      "cdnUrls": [
+        "https://jsdelivr.b-cdn.net/gh/Sakura520-ux/sakura-music@ota-v1.0.14/ota-desktop.json",
+        "https://testingcf.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.14/ota-desktop.json",
+        "https://gcore.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.14/ota-desktop.json",
+        "https://cdn.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.14/ota-desktop.json",
+        "https://fastly.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.14/ota-desktop.json"
+      ],
+      "sha256": "a0d3c87319d15275b7f15111ee43553dd7c82312495d413d0230f6dc93467d30",
+      "size": 411303
+    },
+    "mobile": {
+      "url": "https://github.com/Sakura520-ux/sakura-music/releases/download/v1.0.14/ota-mobile.json",
+      "cdnUrls": [
+        "https://jsdelivr.b-cdn.net/gh/Sakura520-ux/sakura-music@ota-v1.0.14/ota-mobile.json",
+        "https://testingcf.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.14/ota-mobile.json",
+        "https://gcore.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.14/ota-mobile.json",
+        "https://cdn.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.14/ota-mobile.json",
+        "https://fastly.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.14/ota-mobile.json"
+      ],
+      "sha256": "a64c9410b2a65934cdca6e6200e7672385378adb01d04b45bc3c04778d68a388",
+      "size": 520826
+    }
+  },
+  "force": true,
+  "sourcesVersion": "1.0.14-core",
+  "sources": [],
+  "notes": "彻底根治手机版整屏宽出右侧 1/4（底部设置 Tab、歌曲右侧按钮、底栏播控按钮被裁出屏外）：静态注入 is-mobile 杜绝首帧桌面布局撑大 WebView 视口，主容器改用 position fixed 四边死锁物理屏幕，并新增 Android 原生 WebView setTextZoom(100) 与每日推荐卡片自适应换行。"
+}
