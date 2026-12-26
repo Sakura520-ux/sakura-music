@@ -1,0 +1,54 @@
+{
+  "version": "1.0.13",
+  "pubDate": "2026-12-26T14:42:12.872Z",
+  "file": "Sakura-Setup-1.0.13.exe",
+  "downloadUrl": "https://github.com/Sakura520-ux/sakura-music/releases/download/v1.0.13/Sakura-Setup-1.0.13.exe",
+  "cnDownloadUrl": "",
+  "size": 83319477,
+  "sha256": "c281af979c83d006d80a95cedb523840040f3275ec3785321c7deb003dcfc11a",
+  "androidFile": "Sakura-1.0.13.apk",
+  "androidDownloadUrl": "https://github.com/Sakura520-ux/sakura-music/releases/download/v1.0.13/Sakura-1.0.13.apk",
+  "cnAndroidDownloadUrl": "",
+  "androidCdnUrls": [
+    "https://jsdelivr.b-cdn.net/gh/Sakura520-ux/sakura-music@ota-v1.0.13/Sakura-latest.apk",
+    "https://testingcf.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.13/Sakura-latest.apk",
+    "https://gcore.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.13/Sakura-latest.apk",
+    "https://cdn.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.13/Sakura-latest.apk",
+    "https://fastly.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.13/Sakura-latest.apk"
+  ],
+  "androidSize": 3470572,
+  "androidSha256": "b8cd238c3abaf75c988ddfb2cac845a8ce7fa37cc80e2610dc5b5843e1f4e321",
+  "ota": {
+    "webVersion": "1.0.13",
+    "minNativeVersion": "1.0.11",
+    "cdnRef": "ota-v1.0.13",
+    "desktop": {
+      "url": "https://github.com/Sakura520-ux/sakura-music/releases/download/v1.0.13/ota-desktop.json",
+      "cdnUrls": [
+        "https://jsdelivr.b-cdn.net/gh/Sakura520-ux/sakura-music@ota-v1.0.13/ota-desktop.json",
+        "https://testingcf.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.13/ota-desktop.json",
+        "https://gcore.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.13/ota-desktop.json",
+        "https://cdn.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.13/ota-desktop.json",
+        "https://fastly.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.13/ota-desktop.json"
+      ],
+      "sha256": "22fb4903f8d10299f789ac348dafc100edc919bf7f50562744dbb0556032cd8f",
+      "size": 411560
+    },
+    "mobile": {
+      "url": "https://github.com/Sakura520-ux/sakura-music/releases/download/v1.0.13/ota-mobile.json",
+      "cdnUrls": [
+        "https://jsdelivr.b-cdn.net/gh/Sakura520-ux/sakura-music@ota-v1.0.13/ota-mobile.json",
+        "https://testingcf.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.13/ota-mobile.json",
+        "https://gcore.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.13/ota-mobile.json",
+        "https://cdn.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.13/ota-mobile.json",
+        "https://fastly.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.13/ota-mobile.json"
+      ],
+      "sha256": "d5baded7d7301e0146f27bfcdb1052c22584d835d219cb58a7850682a3958e37",
+      "size": 520924
+    }
+  },
+  "force": true,
+  "sourcesVersion": "1.0.13-core",
+  "sources": [],
+  "notes": "1. 彻底根治手机版收不到最新版本推送：改用 data.jsdelivr.com 实时版本探测 + 不可变 @ota-vX.Y.Z 商业 CDN 路径（0 旧缓存延迟），并新增手机切回前台自动复查更新；2. 彻底修复电脑端热更新完成后仍对同版本弹出强制更新死循环（三层版本比对门禁 + 应用后自动清零暂存版本号）。"
+}
