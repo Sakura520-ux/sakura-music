@@ -119,12 +119,10 @@ jobs:
           npx cap add android
           node scripts/configure-android.js
           npx cap sync android
-      - name: 编译并签名 Android Release APK
+      - name: 编译并签名 Android Release APK（正规 V1 + V2 + V3 全签名与强验签门禁）
         working-directory: mobile/android
         run: |
-          chmod +x gradlew
-          ./gradlew assembleRelease
-          # 生成或复用签名密钥（若配置了 ANDROID_KEYSTORE_BASE64 Secret 则复用固定签名以支持无缝覆盖升级）
+          # 生成或复用标准 JKS 签名密钥（若配置了 ANDROID_KEYSTORE_BASE64 Secret 则复用固定签名以支持无缝覆盖升级）
           if [ -n "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" ]; then
             echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > sakura.keystore
             KS_PASS="${{ secrets.ANDROID_KEYSTORE_PASS }}"
@@ -132,20 +130,52 @@ jobs:
           else
             KS_PASS="sakura2026"
             KEY_ALIAS="sakura"
-            keytool -genkey -v -keystore sakura.keystore -alias "$KEY_ALIAS" \
-              -keyalg RSA -keysize 2048 -validity 10000 \
-              -storepass "$KS_PASS" -keypass "$KS_PASS" \
+            keytool -genkeypair -v -keystore sakura.keystore -storetype JKS \
+              -alias "$KEY_ALIAS" -keyalg RSA -keysize 2048 -sigalg SHA256withRSA \
+              -validity 10000 -storepass "$KS_PASS" -keypass "$KS_PASS" \
               -dname "CN=Sakura, OU=Music, O=Sakura, L=CN, ST=CN, C=CN"
           fi
+
+          export SAKURA_KEYSTORE_FILE="$(pwd)/sakura.keystore"
+          export SAKURA_KEYSTORE_PASS="$KS_PASS"
+          export SAKURA_KEY_ALIAS="$KEY_ALIAS"
+          export SAKURA_KEY_PASS="$KS_PASS"
+
+          chmod +x gradlew
+          ./gradlew assembleRelease
+
           BUILD_TOOLS=$(ls -d "$ANDROID_HOME/build-tools"/* | sort -V | tail -n 1)
-          RAW_APK="app/build/outputs/apk/release/app-release-unsigned.apk"
-          ALIGNED_APK="Sakura-aligned.apk"
+          echo "Using build-tools: $BUILD_TOOLS"
           SIGNED_APK="Sakura-${{ needs.meta.outputs.version }}.apk"
-          "$BUILD_TOOLS/zipalign" -v -p 4 "$RAW_APK" "$ALIGNED_APK"
-          "$BUILD_TOOLS/apksigner" sign --ks sakura.keystore --ks-key-alias "$KEY_ALIAS" \
-            --ks-pass "pass:$KS_PASS" --key-pass "pass:$KS_PASS" \
-            --out "$SIGNED_APK" "$ALIGNED_APK"
-          "$BUILD_TOOLS/apksigner" verify "$SIGNED_APK"
+
+          if [ -f "app/build/outputs/apk/release/app-release.apk" ]; then
+            cp -f "app/build/outputs/apk/release/app-release.apk" "$SIGNED_APK"
+          else
+            RAW_APK="app/build/outputs/apk/release/app-release-unsigned.apk"
+            ALIGNED_APK="Sakura-aligned.apk"
+            "$BUILD_TOOLS/zipalign" -f -p 4 "$RAW_APK" "$ALIGNED_APK"
+            "$BUILD_TOOLS/apksigner" sign \
+              --ks "$SAKURA_KEYSTORE_FILE" \
+              --ks-key-alias "$KEY_ALIAS" \
+              --ks-pass "pass:$KS_PASS" \
+              --key-pass "pass:$KS_PASS" \
+              --v1-signing-enabled true \
+              --v2-signing-enabled true \
+              --v3-signing-enabled true \
+              --min-sdk-version 22 \
+              --out "$SIGNED_APK" \
+              "$ALIGNED_APK"
+          fi
+
+          echo "=== 检查 APK 内 V1 签名文件 (META-INF) ==="
+          unzip -l "$SIGNED_APK" | grep -E "META-INF/.*\.(SF|RSA|DSA|EC)"
+          echo "=== 执行 apksigner 全维度验签 ==="
+          VERIFY_OUT=$("$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$SIGNED_APK")
+          echo "$VERIFY_OUT"
+          echo "$VERIFY_OUT" | grep -q "Verified using v1 scheme (JAR signing): true"
+          echo "$VERIFY_OUT" | grep -q "Verified using v2 scheme (APK Signature Scheme v2): true"
+          echo "$VERIFY_OUT" | grep -q "Verified using v3 scheme (APK Signature Scheme v3): true"
+          echo "OK: Android APK V1 + V2 + V3 签名全部校验通过"
       - name: 上传 Android APK 与移动端热更包
         uses: actions/upload-artifact@v4
         with:

@@ -42,7 +42,7 @@ for (const perm of extraPerms) {
 }
 fs.writeFileSync(manifestPath, manifest, "utf8");
 
-// 2. 同步 versionName 与 versionCode 到 app/build.gradle
+// 2. 同步 versionName / versionCode，并注入官方 Gradle Release 签名配置（V1 + V2 + V3）与打包清理
 if (fs.existsSync(gradlePath)) {
   let gradle = fs.readFileSync(gradlePath, "utf8");
   const ver = String(rootPkg.version || "1.0.0").replace(/^v/i, "");
@@ -50,19 +50,82 @@ if (fs.existsSync(gradlePath)) {
   const verCode = Math.max(1, (parts[0] || 0) * 10000 + (parts[1] || 0) * 100 + (parts[2] || 0));
   gradle = gradle.replace(/versionCode\s+\d+/, `versionCode ${verCode}`);
   gradle = gradle.replace(/versionName\s+"[^"]+"/, `versionName "${ver}"`);
+
+  if (!gradle.includes("signingConfigs")) {
+    const signingBlock = `    signingConfigs {
+        release {
+            def ksFile = System.getenv("SAKURA_KEYSTORE_FILE")
+            if (ksFile) {
+                storeFile file(ksFile)
+                storePassword System.getenv("SAKURA_KEYSTORE_PASS")
+                keyAlias System.getenv("SAKURA_KEY_ALIAS")
+                keyPassword System.getenv("SAKURA_KEY_PASS")
+                enableV1Signing true
+                enableV2Signing true
+                enableV3Signing true
+            }
+        }
+    }
+    packagingOptions {
+        resources {
+            excludes.add("META-INF/*.version")
+            excludes.add("META-INF/proguard/*")
+        }
+    }
+    buildTypes {`;
+    gradle = gradle.replace(/buildTypes\s*\{/, signingBlock);
+  }
+  if (!gradle.includes("signingConfig signingConfigs.release")) {
+    gradle = gradle.replace(
+      /(buildTypes\s*\{\s*release\s*\{)/,
+      `$1\n            if (System.getenv("SAKURA_KEYSTORE_FILE")) {\n                signingConfig signingConfigs.release\n            }`
+    );
+  }
   fs.writeFileSync(gradlePath, gradle, "utf8");
 }
 
-// 3. 写入 Sakura 高清黑曜石声波图标到全密度 mipmap 目录
-if (fs.existsSync(iconSrc)) {
-  const resDir = path.join(appDir, "src", "main", "res");
-  const densities = ["mipmap-mdpi", "mipmap-hdpi", "mipmap-xhdpi", "mipmap-xxhdpi", "mipmap-xxxhdpi"];
-  for (const d of densities) {
-    const dir = path.join(resDir, d);
-    if (!fs.existsSync(dir)) continue;
-    for (const fname of ["ic_launcher.png", "ic_launcher_round.png", "ic_launcher_foreground.png"]) {
-      fs.copyFileSync(iconSrc, path.join(dir, fname));
-    }
+// 3. 彻底替换 Capacitor 默认蓝叉图标为 Sakura 高清黑曜石声波正式图标，并清除自适应蓝叉矢量资源
+if (!fs.existsSync(iconSrc)) {
+  console.error(`未找到正式图标文件: ${iconSrc}`);
+  process.exit(1);
+}
+const resDir = path.join(appDir, "src", "main", "res");
+// 删除 Android 8+ 自适应图标目录（Capacitor 默认蓝色 X 矢量图标优先级高于 mipmap PNG，必须清除）
+const anydpiDir = path.join(resDir, "mipmap-anydpi-v26");
+if (fs.existsSync(anydpiDir)) {
+  fs.rmSync(anydpiDir, { recursive: true, force: true });
+}
+// 清理 Capacitor 默认蓝色 X 前景/背景矢量 XML
+for (const rel of [
+  path.join("drawable", "ic_launcher_foreground.xml"),
+  path.join("drawable-v24", "ic_launcher_foreground.xml"),
+  path.join("drawable", "ic_launcher_background.xml"),
+]) {
+  const target = path.join(resDir, rel);
+  if (fs.existsSync(target)) fs.rmSync(target, { force: true });
+}
+const bgXml = path.join(resDir, "values", "ic_launcher_background.xml");
+if (fs.existsSync(bgXml)) {
+  fs.writeFileSync(
+    bgXml,
+    '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#09090B</color>\n</resources>\n',
+    "utf8"
+  );
+}
+// 将启动屏主题背景改为极简纯黑，消除打开瞬间闪现 Capacitor 默认启动图
+const stylesXml = path.join(resDir, "values", "styles.xml");
+if (fs.existsSync(stylesXml)) {
+  let styles = fs.readFileSync(stylesXml, "utf8");
+  styles = styles.replace(/@drawable\/splash/g, "#09090B");
+  fs.writeFileSync(stylesXml, styles, "utf8");
+}
+// 写入全部 5 档密度目录的正式 PNG 图标
+const densities = ["mipmap-mdpi", "mipmap-hdpi", "mipmap-xhdpi", "mipmap-xxhdpi", "mipmap-xxxhdpi"];
+for (const d of densities) {
+  const dir = path.join(resDir, d);
+  fs.mkdirSync(dir, { recursive: true });
+  for (const fname of ["ic_launcher.png", "ic_launcher_round.png", "ic_launcher_foreground.png"]) {
+    fs.copyFileSync(iconSrc, path.join(dir, fname));
   }
 }
 
