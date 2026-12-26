@@ -103,6 +103,13 @@
     <div class="workspace">
       <!-- 顶部精简标题栏与搜索 -->
       <header class="topbar">
+        <!-- 手机端原生返回按钮（二级页面自动显示）与主页声波图标（桌面端隐藏） -->
+        <button id="mb-nav-back-btn" class="mb-top-btn hidden" title="返回上一页">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+        </button>
+        <div id="mb-brand-btn" class="mb-top-brand" title="Sakura">
+          <div class="brand-mark mini-mark" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
+        </div>
         <div class="search-cluster">
           <div class="search-shell">
             <svg class="search-ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
@@ -343,6 +350,64 @@
             <button id="import-plugin-url-btn" class="glass-btn solid-btn">网络导入</button>
           </div>
           <div id="plugin-grid" class="plugin-grid"></div>
+        </section>
+
+        <!-- 8.5 手机端专属「我的音乐」总览页（一屏直达喜欢/最近/下载/导入与全部自建歌单） -->
+        <section id="view-mine" class="view">
+          <div class="mine-grid">
+            <button class="mine-tile" data-mine-nav="favorites">
+              <div class="mine-tile-ico">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>
+              </div>
+              <div class="mine-tile-meta">
+                <strong>我喜欢的</strong>
+                <span id="mine-fav-count">0 首</span>
+              </div>
+            </button>
+            <button class="mine-tile" data-mine-nav="recent">
+              <div class="mine-tile-ico">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+              </div>
+              <div class="mine-tile-meta">
+                <strong>最近播放</strong>
+                <span id="mine-recent-count">0 首</span>
+              </div>
+            </button>
+            <button class="mine-tile" data-mine-nav="downloads">
+              <div class="mine-tile-ico">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              </div>
+              <div class="mine-tile-meta">
+                <strong>下载管理</strong>
+                <span id="mine-dl-count">0 首</span>
+              </div>
+            </button>
+            <button class="mine-tile" data-mine-nav="recognize">
+              <div class="mine-tile-ico">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/></svg>
+              </div>
+              <div class="mine-tile-meta">
+                <strong>音乐识别</strong>
+                <span>哼唱 / 歌词识曲</span>
+              </div>
+            </button>
+          </div>
+
+          <div class="mine-actions-bar">
+            <button id="mine-import-pl-btn" class="glass-btn solid-btn" style="flex:1;height:38px;">全平台导入歌单</button>
+            <button id="mine-new-pl-btn" class="glass-btn" style="height:38px;padding:0 16px;">＋ 新建歌单</button>
+          </div>
+
+          <button id="mine-sources-btn" class="mine-admin-entry hidden" data-mine-nav="sources">
+            <span>音乐源管理（管理员）</span>
+            <span>›</span>
+          </button>
+
+          <div class="mine-pl-head">
+            <span>自建歌单</span>
+            <span id="mine-pl-total" class="sub-muted">0 个</span>
+          </div>
+          <div id="mine-pl-list" class="mine-pl-list"></div>
         </section>
 
         <!-- 9. 设置中心 -->

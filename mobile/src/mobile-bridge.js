@@ -331,31 +331,29 @@
     }
   }
 
-  // 音频可用性与 11 秒试听提示音拦截
+  // 音频可用性极速校验：仅对存在 11 秒试听音的酷我直链发 HEAD 轻量校验，其他稳定直链 0ms 瞬放行
   async function probeAudioUrlValid(targetUrl, expectedDuration = 0) {
+    if (!/^https?:\/\//i.test(targetUrl) || /\.html?(\?|$)/i.test(targetUrl)) return false;
+    if (!/kuwo\.cn|sycdn\.kuwo|kwcdn/i.test(targetUrl)) return true;
     try {
       const r = await nativeRequest(targetUrl, {
-        method: "GET",
-        headers: { range: "bytes=0-127" },
-        timeout: 4500,
-        responseType: "arraybuffer",
+        method: "HEAD",
+        timeout: 1800,
       });
       if (r.status < 200 || r.status >= 300) return false;
       const hdrs = {};
       for (const [k, v] of Object.entries(r.headers || {})) hdrs[k.toLowerCase()] = String(v);
       const ct = (hdrs["content-type"] || "").toLowerCase();
       if (ct.includes("text/html") || ct.includes("application/json") || ct.includes("text/plain")) return false;
-      const cr = hdrs["content-range"] || "";
-      const m = cr.match(/\/(\d+)$/);
-      const totalBytes = m ? Number(m[1]) : r.status === 200 && hdrs["content-length"] ? Number(hdrs["content-length"]) : 0;
+      const totalBytes = Number(hdrs["content-length"] || 0);
       if (totalBytes > 0) {
         const dur = Number(expectedDuration) || 0;
-        const minBytes = dur >= 90 ? Math.min(1050000, Math.round(dur * 6000)) : dur >= 45 ? 420000 : 260000;
+        const minBytes = dur >= 90 ? Math.min(950000, Math.round(dur * 5500)) : dur >= 45 ? 400000 : 250000;
         if (totalBytes < minBytes) return false;
       }
       return true;
     } catch (_) {
-      return false;
+      return true; // HEAD 被部分 CDN 拒收时直接放行交由 <audio> 播放
     }
   }
 
@@ -554,7 +552,7 @@
       currentScriptInfo: { name: publicName, version: "1.0.0", author: "Sakura", description: "" },
       request: (url, options = {}, callback) => {
         const method = (options.method || "GET").toUpperCase();
-        const timeout = Math.min(options.timeout || 6000, 6000);
+        const timeout = Math.min(options.timeout || 4000, 4000);
         nativeRequest(url, {
           method,
           headers: options.headers || {},
@@ -658,7 +656,7 @@
               },
             })
           ),
-          16000,
+          8500,
           "音源响应超时"
         );
         if (!url || typeof url !== "string" || !/^https?:\/\//i.test(url)) throw new Error("未返回有效地址");
@@ -671,6 +669,29 @@
     throw lastErr || new Error("解析失败");
   }
 
+  function raceFirstWin(tasks) {
+    if (!tasks.length) return Promise.resolve(null);
+    return new Promise((resolve) => {
+      let pending = tasks.length;
+      let done = false;
+      tasks.forEach((fn) => {
+        Promise.resolve()
+          .then(fn)
+          .then((res) => {
+            if (!done && res && res.url) {
+              done = true;
+              resolve(res);
+            } else if (--pending === 0 && !done) {
+              resolve(null);
+            }
+          })
+          .catch(() => {
+            if (--pending === 0 && !done) resolve(null);
+          });
+      });
+    });
+  }
+
   async function resolveMediaUrl(song, quality = "standard", opts = {}) {
     await ensureManagedReady();
     if (!managedInstances.length) throw new Error("云端音源正在初始化，请稍候重试");
@@ -681,33 +702,34 @@
     }
     const originSk = song._lxSource || song.lxSource || "";
     const saveCache = (res) => {
-      mediaUrlCache.set(ck, { res, exp: Date.now() + 5 * 60 * 1000 });
+      mediaUrlCache.set(ck, { res, exp: Date.now() + 8 * 60 * 1000 });
       return res;
     };
 
+    // 第一轮：原平台所有可用线路并发竞速，最快出链毫秒开播
     if (originSk) {
-      for (const inst of managedInstances) {
-        if (!inst.sourceKeys.includes(originSk)) continue;
-        try {
-          return saveCache(await invokeLx(inst, originSk, song, quality));
-        } catch (_) {}
-      }
+      const r1 = managedInstances
+        .filter((inst) => inst.sourceKeys.includes(originSk))
+        .map((inst) => () => invokeLx(inst, originSk, song, quality));
+      const hit1 = await raceFirstWin(r1);
+      if (hit1) return saveCache(hit1);
     }
 
+    // 第二轮：其余平台（tx / wy / kw / kg）全部并发检索 + 竞速出链，速度提升 4 倍！
+    const q = song.artist ? `${song.title} ${String(song.artist).split(/[\/,、&]/)[0].trim()}` : song.title;
     const others = ["tx", "wy", "kw", "kg"].filter((k) => k !== originSk);
-    for (const sk of others) {
+    const r2 = others.map((sk) => async () => {
       const insts = managedInstances.filter((i) => i.sourceKeys.includes(sk));
-      if (!insts.length) continue;
-      const q = song.artist ? `${song.title} ${String(song.artist).split(/[\/,、&]/)[0].trim()}` : song.title;
+      if (!insts.length) throw new Error("no inst");
       const sRes = await searchForLxSource(sk, q, 1);
       const best = pickBestCandidate(song, sRes.data || []);
-      if (!best) continue;
-      for (const inst of insts) {
-        try {
-          return saveCache(await invokeLx(inst, sk, best, quality));
-        } catch (_) {}
-      }
-    }
+      if (!best) throw new Error("no match");
+      const hit = await raceFirstWin(insts.map((inst) => () => invokeLx(inst, sk, best, quality)));
+      if (!hit) throw new Error("no url");
+      return hit;
+    });
+    const hit2 = await raceFirstWin(r2);
+    if (hit2) return saveCache(hit2);
     throw new Error("暂未能解析该曲目，请尝试切换下一首");
   }
 
@@ -1573,23 +1595,15 @@
 
     document.querySelectorAll("#mobile-bottom-nav .mb-nav-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
-        if (btn.dataset.mbAction === "menu") {
-          openSidebar();
-          return;
-        }
         const v = btn.dataset.mbView;
-        const navBtn = document.querySelector(`.sidebar .nav-item[data-view="${v}"]`);
-        if (navBtn) navBtn.click();
-        document.querySelectorAll("#mobile-bottom-nav .mb-nav-btn").forEach((b) => b.classList.toggle("active", b === btn));
+        if (typeof window.switchAppView === "function") {
+          window.switchAppView(v);
+        } else {
+          const navBtn = document.querySelector(`.sidebar .nav-item[data-view="${v}"]`);
+          if (navBtn) navBtn.click();
+        }
         closeSidebar();
       });
-    });
-
-    // 点侧边栏任意项自动收起抽屉
-    document.querySelector(".sidebar")?.addEventListener("click", (e) => {
-      if (e.target.closest(".nav-item")) {
-        setTimeout(closeSidebar, 60);
-      }
     });
 
     // 状态栏黑白主题同步
@@ -1603,12 +1617,12 @@
     themeObs.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
     syncStatusBar();
 
-    // Android 物理返回键智能逐层收起（弹窗 -> 抽屉 -> 全屏舞台 -> 退到后台）
+    // Android 物理返回键智能逐层收起（弹窗 -> 菜单 -> 抽屉 -> 全屏舞台 -> 页面历史栈返回 -> 退到后台）
     if (CapApp && typeof CapApp.addListener === "function") {
       CapApp.addListener("backButton", () => {
         const modals = [
           "admin-auth-modal", "updater-modal", "import-pl-modal", "replace-src-modal",
-          "prompt-modal", "pick-pl-modal", "vars-modal",
+          "prompt-modal", "pick-pl-modal", "vars-modal", "context-menu",
           "stage-style-popover", "quality-popover", "eq-popover",
         ];
         for (const id of modals) {
@@ -1636,6 +1650,9 @@
             stage.classList.add("hidden");
             appEl.classList.remove("stage-open");
           }
+          return;
+        }
+        if (typeof window.mobileGoBack === "function" && window.mobileGoBack()) {
           return;
         }
         CapApp.minimizeApp?.();

@@ -1493,7 +1493,10 @@ html.wp-stage .app.stage-open .stage-overlay {
   overflow: hidden;
 }
 .mb-stage-topbar,
-.mb-stage-controls {
+.mb-stage-controls,
+.mb-top-btn,
+.mb-top-brand,
+.op-more {
   display: none;
 }
 

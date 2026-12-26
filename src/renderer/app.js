@@ -262,8 +262,9 @@ document.addEventListener("click", (e) => {
   setTimeout(() => r.remove(), 520);
 });
 
-// Web Audio 实时音频分析 + 5段均衡器
+// Web Audio 实时音频分析 + 5段均衡器（手机端跳过 MediaElementSource，直接原生硬件解码零延迟秒播）
 function ensureAudioGraph() {
+  if (document.documentElement.classList.contains("is-mobile")) return;
   if (audioCtx) {
     if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
     return;
@@ -474,16 +475,43 @@ function applyEq(preset, persist = true) {
   if (persist) window.api.saveState({ eqPreset: state.eqPreset });
 }
 
-// 导航视图切换（切换页面时若全屏播放页处于展开态则自动收起，避免遮挡目标页面）
-function switchView(name) {
+const MB_ROOT_VIEWS = new Set(["daily", "discover", "mine", "settings"]);
+const mbViewStack = [];
+
+function syncMobileTopChrome(activeName) {
+  const backBtn = document.getElementById("mb-nav-back-btn");
+  const brandBtn = document.getElementById("mb-brand-btn");
+  const isSubView = !MB_ROOT_VIEWS.has(activeName);
+  if (backBtn) backBtn.classList.toggle("hidden", !isSubView);
+  if (brandBtn) brandBtn.classList.toggle("hidden", isSubView);
+  document.querySelectorAll("#mobile-bottom-nav .mb-nav-btn").forEach((b) => {
+    const tv = b.dataset.mbView;
+    const hit =
+      tv === activeName ||
+      (tv === "mine" && ["favorites", "recent", "downloads", "local", "recognize", "playlist", "sources"].includes(activeName));
+    b.classList.toggle("active", hit);
+  });
+}
+
+// 导航视图切换（支持手机端原生浏览历史栈 + 顶部返回按钮自动显隐 + 切页自动收起全屏播放页）
+function switchView(name, opts = {}) {
   if (typeof window.setStageOverlayOpen === "function") {
     const stEl = document.getElementById("stage-overlay");
     if (stEl && !stEl.classList.contains("hidden")) {
       window.setStageOverlayOpen(false);
     }
   }
-  if (name === "search" && state.currentView !== "search") {
-    state.prevViewBeforeSearch = state.currentView || "daily";
+  const prev = state.currentView || "daily";
+  if (name === "search" && prev !== "search") {
+    state.prevViewBeforeSearch = prev;
+  }
+  if (!opts.fromBack && prev && prev !== name) {
+    if (MB_ROOT_VIEWS.has(name)) {
+      mbViewStack.length = 0;
+    } else {
+      mbViewStack.push(prev);
+      if (mbViewStack.length > 20) mbViewStack.shift();
+    }
   }
   state.currentView = name;
   document.querySelectorAll(".nav-item").forEach((n) => {
@@ -498,9 +526,32 @@ function switchView(name) {
   document.querySelectorAll(".view").forEach((v) => {
     v.classList.toggle("active", v.id === `view-${name}`);
   });
-  // 切换视图时按需刷新当前页面表格，避免切歌时盲目重绘 8 张隐藏表格
+  syncMobileTopChrome(name);
+  if (name === "discover" && !state.discoverCharts.length) {
+    loadDiscoverCharts().catch(() => {});
+  }
+  // 切换视图时按需刷新当前页面表格，避免切歌时盲目重绘隐藏表格
   refreshAllTables(false);
 }
+
+window.switchAppView = switchView;
+window.mobileGoBack = () => {
+  if (mbViewStack.length > 0) {
+    const prev = mbViewStack.pop();
+    switchView(prev, { fromBack: true });
+    return true;
+  }
+  if (!MB_ROOT_VIEWS.has(state.currentView)) {
+    const fallback = state.currentView === "search" ? (state.prevViewBeforeSearch || "daily") : "mine";
+    switchView(fallback, { fromBack: true });
+    return true;
+  }
+  if (state.currentView !== "daily") {
+    switchView("daily", { fromBack: true });
+    return true;
+  }
+  return false;
+};
 
 function updateBadges() {
   document.getElementById("fav-count").textContent = String(state.favorites.length);
@@ -514,6 +565,12 @@ function updateBadges() {
   if (setDirEl) setDirEl.textContent = state.downloadDir || "默认音乐目录";
   const setHistEl = document.getElementById("set-history-stats");
   if (setHistEl) setHistEl.textContent = `搜索历史 ${state.searchHistory.length} 条 · 最近播放 ${state.recent.length} 首`;
+  const mFav = document.getElementById("mine-fav-count");
+  if (mFav) mFav.textContent = `${state.favorites.length} 首`;
+  const mRec = document.getElementById("mine-recent-count");
+  if (mRec) mRec.textContent = `${state.recent.length} 首`;
+  const mDl = document.getElementById("mine-dl-count");
+  if (mDl) mDl.textContent = `${state.downloads.length} 首`;
 }
 
 // 歌词解析：完整支持复用多时间轴（如 [01:12.30][02:45.10]副歌歌词）与排序
@@ -677,6 +734,11 @@ function renderTrackTable(containerId, songs, opts = {}) {
         if (curOpts.onRemove) curOpts.onRemove(idx, song);
         return;
       }
+      if (e.target.closest(".op-more")) {
+        e.stopPropagation();
+        showTrackContextMenu(e.clientX, e.clientY, song, list, idx, curOpts);
+        return;
+      }
       playListAt(list, idx);
     });
 
@@ -703,6 +765,7 @@ function renderTrackTable(containerId, songs, opts = {}) {
   const svgDl = `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>`;
   const svgFolder = `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>`;
   const svgTrash = `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`;
+  const svgMore = `<svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor"><circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/></svg>`;
 
   const rows = songs
     .map((s, i) => {
@@ -741,6 +804,7 @@ function renderTrackTable(containerId, songs, opts = {}) {
                 : `<button class="glass-btn row-op-btn op-dl" title="下载音频">${svgDl}</button>`
             }
             ${opts.allowRemove ? `<button class="glass-btn row-op-btn op-rm" title="移除">${svgTrash}</button>` : ""}
+            <button class="glass-btn row-op-btn op-more" title="更多操作">${svgMore}</button>
           </div>
         </div>
       `;
@@ -1106,29 +1170,65 @@ function renderPlaylistNav() {
   const wrap = document.getElementById("playlist-nav-list");
   if (!state.playlists.length) {
     wrap.innerHTML = `<div class="playlist-nav-empty">点击右上角 ＋ 创建歌单</div>`;
-    return;
-  }
-  wrap.innerHTML = state.playlists
-    .map(
-      (pl) => `
+  } else {
+    wrap.innerHTML = state.playlists
+      .map(
+        (pl) => `
       <button class="nav-item glass-btn ${state.activePlaylistId === pl.id ? "active" : ""}" data-playlist-id="${escapeHtml(pl.id)}">
         <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
         <span style="overflow:hidden;text-overflow:ellipsis">${escapeHtml(pl.name)}</span>
         <span class="nav-badge">${pl.songs.length}</span>
       </button>
     `
-    )
-    .join("");
-  wrap.querySelectorAll(".nav-item").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      state.activePlaylistId = btn.dataset.playlistId;
-      state.filterPl = "";
-      const plFilter = document.getElementById("filter-pl-input");
-      if (plFilter) plFilter.value = "";
-      renderPlaylistDetail();
-      switchView("playlist");
+      )
+      .join("");
+    wrap.querySelectorAll(".nav-item").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.activePlaylistId = btn.dataset.playlistId;
+        state.filterPl = "";
+        const plFilter = document.getElementById("filter-pl-input");
+        if (plFilter) plFilter.value = "";
+        renderPlaylistDetail();
+        switchView("playlist");
+      });
     });
-  });
+  }
+
+  // 同步更新手机端「我的」页自建歌单列表
+  const mineTotal = document.getElementById("mine-pl-total");
+  if (mineTotal) mineTotal.textContent = `${state.playlists.length} 个`;
+  const mineList = document.getElementById("mine-pl-list");
+  if (mineList) {
+    if (!state.playlists.length) {
+      mineList.innerHTML = `<div class="empty-box" style="padding:28px 12px;">暂无自建歌单，可点上方「全平台导入歌单」或新建</div>`;
+    } else {
+      mineList.innerHTML = state.playlists
+        .map((pl) => {
+          const cover = upgradeArtworkHd((pl.songs || []).find((s) => s.artwork)?.artwork || "");
+          return `
+            <button class="mine-pl-item" data-pl-id="${escapeHtml(pl.id)}">
+              <div class="mine-pl-cover">${cover ? `<img loading="lazy" src="${escapeHtml(cover)}" onerror="this.remove()" />` : "♪"}</div>
+              <div class="mine-pl-info">
+                <strong>${escapeHtml(pl.name)}</strong>
+                <span>${pl.songs.length} 首歌曲</span>
+              </div>
+              <span class="mine-pl-arrow">›</span>
+            </button>
+          `;
+        })
+        .join("");
+      mineList.querySelectorAll(".mine-pl-item").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          state.activePlaylistId = btn.dataset.plId;
+          state.filterPl = "";
+          const plFilter = document.getElementById("filter-pl-input");
+          if (plFilter) plFilter.value = "";
+          renderPlaylistDetail();
+          switchView("playlist");
+        });
+      });
+    }
+  }
 }
 
 const coverHydratingKeys = new Set();
@@ -2752,6 +2852,7 @@ function bindEvents() {
   const applyAdminModeUI = () => {
     const on = Boolean(state.adminUnlocked);
     document.getElementById("nav-sources-btn").classList.toggle("hidden", !on);
+    document.getElementById("mine-sources-btn")?.classList.toggle("hidden", !on);
     document.getElementById("updater-admin-section").classList.toggle("hidden", !on);
     document.getElementById("updater-save-btn").classList.toggle("hidden", !on);
     if (!on && state.currentView === "sources") {
@@ -2848,7 +2949,7 @@ function bindEvents() {
   });
 
   let logoClickTimes = [];
-  document.getElementById("brand-logo-trigger").addEventListener("click", () => {
+  const handleAdminLogoTap = () => {
     const now = Date.now();
     logoClickTimes = logoClickTimes.filter((t) => now - t <= 2000);
     logoClickTimes.push(now);
@@ -2856,6 +2957,20 @@ function bindEvents() {
       logoClickTimes = [];
       requestAdminToggle();
     }
+  };
+  document.getElementById("brand-logo-trigger").addEventListener("click", handleAdminLogoTap);
+  document.getElementById("mb-brand-btn")?.addEventListener("click", handleAdminLogoTap);
+
+  // 手机端原生返回按钮与「我的」页快捷入口绑定
+  document.getElementById("mb-nav-back-btn")?.addEventListener("click", () => window.mobileGoBack());
+  document.querySelectorAll("[data-mine-nav]").forEach((btn) => {
+    btn.addEventListener("click", () => switchView(btn.dataset.mineNav));
+  });
+  document.getElementById("mine-import-pl-btn")?.addEventListener("click", () => {
+    document.getElementById("import-playlist-nav-btn")?.click();
+  });
+  document.getElementById("mine-new-pl-btn")?.addEventListener("click", () => {
+    document.getElementById("create-playlist-btn")?.click();
   });
 
   // 歌曲评论区交互（热评与最新均支持无限滚动加载全部评论 / 点赞局部更新 / 发评持久化）

@@ -1,44 +1,40 @@
-/* Sakura 手机端原生级极简黑白响应式适配（Android / 触屏） */
+/* Sakura 手机端原生 App 级极简黑白交互布局（Android / 触屏） */
 html.is-mobile,
 html.is-mobile body {
   overscroll-behavior: none;
   -webkit-tap-highlight-color: transparent;
 }
 
-/* 主网格：主内容 + 迷你播控条 + 底部 5 Tab 导航栏 */
+/* 手机端彻底禁用易引发 Android WebView 闪屏的 backdrop-filter 与跳变动画，跑满 120Hz/144Hz */
+html.is-mobile .glass-btn,
+html.is-mobile .mb-stage-style-pill,
+html.is-mobile .modal-mask,
+html.is-mobile .quality-popover,
+html.is-mobile .eq-popover,
+html.is-mobile .comments-drawer,
+html.is-mobile .queue-drawer,
+html.is-mobile .context-menu {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  animation: none !important;
+}
+
+/* 主网格：主内容 + 迷你播控条 + 底部 4 Tab 极简图标栏 */
 html.is-mobile .app {
   grid-template-columns: 1fr;
-  grid-template-rows: 1fr 62px calc(54px + env(safe-area-inset-bottom, 0px));
+  grid-template-rows: 1fr 58px calc(56px + env(safe-area-inset-bottom, 0px));
   padding-top: env(safe-area-inset-top, 0px);
 }
 
-/* 左侧边栏变为可滑出式抽屉 */
+/* 桌面侧边栏在手机端完全隐藏（功能全部上移到原生「我的」主页） */
 html.is-mobile .sidebar {
-  position: fixed;
-  top: 0;
-  left: 0;
-  bottom: 0;
-  width: 268px;
-  max-width: 82vw;
-  z-index: 70;
-  padding-top: env(safe-area-inset-top, 0px);
-  padding-bottom: env(safe-area-inset-bottom, 0px);
-  transform: translateX(-105%);
-  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
-  box-shadow: 12px 0 36px rgba(0, 0, 0, 0.45);
-}
-html.is-mobile .app.mb-sidebar-open .sidebar {
-  transform: translateX(0);
+  display: none !important;
 }
 html.is-mobile .mobile-drawer-mask {
-  position: fixed;
-  inset: 0;
-  z-index: 66;
-  background: rgba(0, 0, 0, 0.52);
-  animation: fadeIn 0.18s ease;
+  display: none !important;
 }
 
-/* 顶栏精简 */
+/* ==================== 顶部原生 App 导航栏（自动显示 ← 返回按钮） ==================== */
 html.is-mobile .workspace {
   grid-column: 1;
   grid-row: 1;
@@ -48,20 +44,56 @@ html.is-mobile .win-controls,
 html.is-mobile .qq-group-pill,
 html.is-mobile #desktop-lyric-btn,
 html.is-mobile #taskbar-lyric-btn,
-html.is-mobile .vol-group {
+html.is-mobile .vol-group,
+html.is-mobile .search-submit {
   display: none !important;
 }
 html.is-mobile .topbar {
-  height: 52px;
+  height: 54px;
   padding: 0 12px;
   gap: 8px;
+  border-bottom: 1px solid var(--border);
   -webkit-app-region: no-drag;
+}
+html.is-mobile .mb-top-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border: none;
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--text);
+  flex-shrink: 0;
+  cursor: pointer;
+}
+html.is-mobile .mb-top-btn:active {
+  background: var(--surface-hover);
+}
+html.is-mobile .mb-top-brand {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+html.is-mobile .mini-mark {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
 }
 html.is-mobile .search-cluster {
   max-width: none;
+  flex: 1;
+  min-width: 0;
 }
 html.is-mobile .search-shell {
   height: 36px;
+  border-radius: 999px;
+  padding: 0 10px;
 }
 html.is-mobile .topbar-actions #theme-label {
   display: none;
@@ -70,11 +102,12 @@ html.is-mobile .topbar-actions .pill-btn {
   width: 34px;
   height: 34px;
   padding: 0;
+  border-radius: 50%;
 }
 
-/* 主内容与歌曲列表适配小屏 */
+/* ==================== 主内容与原生手机歌曲列表 ==================== */
 html.is-mobile .content {
-  padding: 14px 12px 18px;
+  padding: 14px 14px 20px;
 }
 html.is-mobile .page-header {
   flex-direction: column;
@@ -88,6 +121,7 @@ html.is-mobile .page-header h1 {
 html.is-mobile .page-actions {
   width: 100%;
   flex-wrap: wrap;
+  gap: 8px;
 }
 html.is-mobile .filter-input {
   width: 100%;
@@ -95,21 +129,63 @@ html.is-mobile .filter-input {
 html.is-mobile .recognize-grid {
   grid-template-columns: 1fr;
 }
+html.is-mobile .chart-pills {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  padding-bottom: 4px;
+  scrollbar-width: none;
+}
+html.is-mobile .chart-pills::-webkit-scrollbar {
+  display: none;
+}
 html.is-mobile .track-table-head {
   display: none;
 }
 html.is-mobile .track-row {
-  grid-template-columns: 24px 1fr auto;
-  gap: 8px;
-  padding: 8px 6px;
+  grid-template-columns: 1fr auto;
+  gap: 10px;
+  padding: 9px 4px;
+  border-radius: 10px;
+  border-bottom: 1px solid var(--border);
 }
+html.is-mobile .track-idx,
 html.is-mobile .track-album,
 html.is-mobile .track-source,
 html.is-mobile .track-dur {
   display: none;
 }
+html.is-mobile .track-thumb-wrap {
+  width: 46px;
+  height: 46px;
+  border-radius: 9px;
+}
+html.is-mobile .track-name {
+  font-size: 14.5px;
+  font-weight: 600;
+}
+html.is-mobile .track-artist {
+  font-size: 12px;
+  margin-top: 2px;
+}
 html.is-mobile .track-ops {
   opacity: 1;
+  gap: 4px;
+}
+/* 手机歌曲行只保留 ♥ 收藏与 ⋯ 更多，绝不挤成一团 */
+html.is-mobile .track-ops .op-pl,
+html.is-mobile .track-ops .op-dl,
+html.is-mobile .track-ops .op-folder,
+html.is-mobile .track-ops .op-rm {
+  display: none !important;
+}
+html.is-mobile .track-ops .op-fav,
+html.is-mobile .track-ops .op-more {
+  display: inline-flex !important;
+  width: 34px;
+  height: 34px;
+  border: none;
+  background: transparent;
+  box-shadow: none;
 }
 html.is-mobile .desktop-only-row {
   display: none !important;
@@ -123,18 +199,156 @@ html.is-mobile .seg-group {
   flex-wrap: wrap;
 }
 
-/* ==================== 手机迷你底部播控条（彻底消除网格挤压重影） ==================== */
+/* ==================== 手机端「我的音乐」总览主页 ==================== */
+.mine-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.mine-tile {
+  padding: 14px 12px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  text-align: left;
+  cursor: pointer;
+}
+.mine-tile:active {
+  background: var(--surface-hover);
+}
+.mine-tile-ico {
+  width: 40px;
+  height: 40px;
+  border-radius: 11px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.mine-tile-meta {
+  min-width: 0;
+}
+.mine-tile-meta strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+}
+.mine-tile-meta span {
+  display: block;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+.mine-actions-bar {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+.mine-admin-entry {
+  width: 100%;
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13.5px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+}
+.mine-pl-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-sub);
+  margin-bottom: 10px;
+}
+.mine-pl-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.mine-pl-item {
+  width: 100%;
+  padding: 9px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.mine-pl-item:active {
+  background: var(--surface-hover);
+}
+.mine-pl-cover {
+  width: 46px;
+  height: 46px;
+  border-radius: 9px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+.mine-pl-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.mine-pl-info {
+  flex: 1;
+  min-width: 0;
+}
+.mine-pl-info strong {
+  display: block;
+  font-size: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mine-pl-info span {
+  display: block;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+.mine-pl-arrow {
+  font-size: 18px;
+  color: var(--text-muted);
+  padding: 0 4px;
+}
+
+/* ==================== 手机迷你底部播控条 ==================== */
 html.is-mobile .player-bar {
   grid-column: 1;
   grid-row: 2;
-  height: 62px;
+  height: 58px;
 }
 html.is-mobile .bar-inner {
   display: flex !important;
   align-items: center;
   justify-content: space-between;
   padding: 0 12px;
-  gap: 10px;
+  gap: 8px;
 }
 html.is-mobile .bar-left {
   flex: 1 1 auto;
@@ -143,15 +357,14 @@ html.is-mobile .bar-left {
   gap: 10px;
 }
 html.is-mobile .bar-cover-box {
-  width: 42px;
-  height: 42px;
+  width: 40px;
+  height: 40px;
   border-radius: 9px;
 }
 html.is-mobile .bar-left #bar-fav-btn,
 html.is-mobile .bar-left #bar-dl-btn,
 html.is-mobile .bar-center #mode-btn,
 html.is-mobile .bar-center #prev-btn,
-html.is-mobile .bar-center #next-btn,
 html.is-mobile .bar-center .time-readout,
 html.is-mobile .bar-right #stage-style-toggle-btn,
 html.is-mobile .bar-right #quality-toggle-btn,
@@ -163,19 +376,27 @@ html.is-mobile .bar-center {
   flex: 0 0 auto;
 }
 html.is-mobile .bar-center .transport {
-  gap: 0;
+  gap: 6px;
 }
 html.is-mobile .bar-right {
   flex: 0 0 auto;
   width: auto;
-  gap: 8px;
+  gap: 4px;
 }
 html.is-mobile .play-main-btn {
-  width: 36px;
-  height: 36px;
+  width: 34px;
+  height: 34px;
+}
+html.is-mobile .bar-center #next-btn,
+html.is-mobile .bar-right #queue-toggle-btn {
+  width: 32px;
+  height: 32px;
+  border: none;
+  background: transparent;
+  box-shadow: none;
 }
 
-/* 底部 5 Tab 导航栏 */
+/* ==================== 底部 4 Tab 极简图标导航栏 ==================== */
 .mobile-bottom-nav {
   display: none;
 }
@@ -183,7 +404,7 @@ html.is-mobile .mobile-bottom-nav {
   grid-column: 1;
   grid-row: 3;
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   align-items: center;
   background: var(--bg-sidebar);
   border-top: 1px solid var(--border);
@@ -195,29 +416,18 @@ html.is-mobile .mb-nav-btn {
   border: none;
   background: transparent;
   color: var(--text-muted);
-  font-size: 12px;
+  font-size: 10.5px;
   font-weight: 500;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 3px;
   cursor: pointer;
 }
 html.is-mobile .mb-nav-btn.active {
   color: var(--text);
   font-weight: 700;
-}
-
-/* 手机端彻底禁用易引发 Android WebView 闪屏的 backdrop-filter 与跳变动画，跑满 120Hz/144Hz */
-html.is-mobile .glass-btn,
-html.is-mobile .mb-stage-style-pill,
-html.is-mobile .modal-mask,
-html.is-mobile .quality-popover,
-html.is-mobile .eq-popover,
-html.is-mobile .comments-drawer,
-html.is-mobile .queue-drawer {
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
-  animation: none !important;
 }
 
 /* ==================== 手机端原生级全屏沉浸播放页（零闪烁瞬开） ==================== */
@@ -236,7 +446,6 @@ html.is-mobile.wp-stage .app.stage-open .custom-wallpaper-layer {
   z-index: 54;
 }
 
-/* 手机全屏顶栏：收起箭头 + 氛围风格切换 + 昼夜切换 */
 html.is-mobile .mb-stage-topbar {
   position: relative;
   z-index: 4;
@@ -257,12 +466,10 @@ html.is-mobile .mb-stage-icon-btn {
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  opacity: 0.88;
-  transition: opacity 0.15s, transform 0.15s, background 0.15s;
+  opacity: 0.9;
 }
 html.is-mobile .mb-stage-icon-btn:active {
-  transform: scale(0.92);
-  background: rgba(255, 255, 255, 0.1);
+  background: rgba(128, 128, 128, 0.16);
 }
 html.is-mobile .mb-stage-icon-btn.liked svg {
   fill: #ef4444;
@@ -272,9 +479,8 @@ html.is-mobile .mb-stage-style-pill {
   height: 28px;
   padding: 0 12px;
   border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  background: rgba(255, 255, 255, 0.08);
-  backdrop-filter: blur(12px);
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
   color: var(--text);
   font-size: 12px;
   font-weight: 500;
@@ -283,12 +489,7 @@ html.is-mobile .mb-stage-style-pill {
   gap: 5px;
   cursor: pointer;
 }
-html.is-mobile[data-theme="light"] .mb-stage-style-pill {
-  border-color: rgba(15, 23, 42, 0.14);
-  background: rgba(255, 255, 255, 0.65);
-}
 
-/* 手机全屏主体：严格 flex 纵向分配，封面永不顶出屏幕 */
 html.is-mobile .stage-main {
   position: relative;
   z-index: 3;
@@ -333,7 +534,6 @@ html.is-mobile[data-stage-style="lyrics"] .stage-left {
   display: none !important;
 }
 
-/* 手机全屏歌名与歌词：占满中间所有剩余高度 */
 html.is-mobile .stage-right {
   width: 100%;
   height: auto !important;
@@ -370,13 +570,11 @@ html.is-mobile .lyric-scroll {
 html.is-mobile .lyric-line {
   font-size: 15px;
   text-align: center;
-  transform-origin: center center;
 }
 html.is-mobile .lyric-line.active {
   font-size: 19px;
 }
 
-/* 手机全屏底部原生播控区 */
 html.is-mobile .mb-stage-controls {
   position: relative;
   z-index: 4;
@@ -411,11 +609,8 @@ html.is-mobile .mb-prog-rail {
   width: 100%;
   height: 3.5px;
   border-radius: 99px;
-  background: rgba(255, 255, 255, 0.18);
+  background: var(--border-strong);
   overflow: hidden;
-}
-html.is-mobile[data-theme="light"] .mb-prog-rail {
-  background: rgba(15, 23, 42, 0.14);
 }
 html.is-mobile .mb-prog-fill {
   height: 100%;
@@ -439,8 +634,8 @@ html.is-mobile .mb-transport-row {
   padding: 2px 12px;
 }
 html.is-mobile .mb-play-circle {
-  width: 58px;
-  height: 58px;
+  width: 56px;
+  height: 56px;
   border-radius: 50%;
   border: none;
   background: var(--solid-bg);
@@ -448,12 +643,8 @@ html.is-mobile .mb-play-circle {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.32);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.3);
   cursor: pointer;
-  transition: transform 0.15s ease;
-}
-html.is-mobile .mb-play-circle:active {
-  transform: scale(0.93);
 }
 html.is-mobile .mb-extra-row {
   display: flex;
@@ -462,7 +653,23 @@ html.is-mobile .mb-extra-row {
   padding: 0 10px;
 }
 
-/* ==================== 手机端抽屉与底部浮层（始终高于全屏舞台） ==================== */
+/* ==================== 手机端底部操作表、抽屉与浮层 ==================== */
+html.is-mobile .context-menu {
+  position: fixed !important;
+  left: 12px !important;
+  right: 12px !important;
+  top: auto !important;
+  bottom: calc(14px + env(safe-area-inset-bottom, 0px)) !important;
+  width: auto !important;
+  padding: 10px;
+  border-radius: 16px;
+  z-index: 82;
+}
+html.is-mobile .context-menu .ctx-item {
+  height: 42px;
+  font-size: 14px;
+  padding: 0 14px;
+}
 html.is-mobile .comments-drawer,
 html.is-mobile .queue-drawer {
   position: fixed;
@@ -487,8 +694,6 @@ html.is-mobile .eq-popover {
   max-width: none;
   z-index: 78;
 }
-
-/* 弹窗适配手机窄屏 */
 html.is-mobile .modal-box {
   width: calc(100vw - 28px) !important;
   max-width: 440px;
