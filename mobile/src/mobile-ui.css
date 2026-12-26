@@ -1,6 +1,9 @@
 /* Sakura 手机端原生 App 级极简黑白交互布局（Android / 触屏） */
 html.is-mobile,
 html.is-mobile body {
+  width: 100%;
+  max-width: 100vw;
+  overflow: hidden;
   overscroll-behavior: none;
   -webkit-tap-highlight-color: transparent;
 }
@@ -19,10 +22,13 @@ html.is-mobile .context-menu {
   animation: none !important;
 }
 
-/* 主网格：主内容 + 迷你播控条 + 底部 4 Tab 极简图标栏 */
+/* 主网格：必须用 minmax(0, 1fr) 严锁宽度，彻底杜绝超长歌名把整个手机界面撑出屏幕右侧 */
 html.is-mobile .app {
-  grid-template-columns: 1fr;
-  grid-template-rows: 1fr 58px calc(56px + env(safe-area-inset-bottom, 0px));
+  width: 100%;
+  max-width: 100vw;
+  overflow: hidden;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) 58px calc(56px + env(safe-area-inset-bottom, 0px));
   padding-top: env(safe-area-inset-top, 0px);
 }
 
@@ -38,7 +44,11 @@ html.is-mobile .mobile-drawer-mask {
 html.is-mobile .workspace {
   grid-column: 1;
   grid-row: 1;
+  min-width: 0;
   min-height: 0;
+  width: 100%;
+  max-width: 100%;
+  overflow: hidden;
 }
 html.is-mobile .win-controls,
 html.is-mobile .qq-group-pill,
@@ -50,9 +60,13 @@ html.is-mobile .search-submit {
 }
 html.is-mobile .topbar {
   height: 54px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
   padding: 0 12px;
   gap: 8px;
   border-bottom: 1px solid var(--border);
+  overflow: hidden;
   -webkit-app-region: no-drag;
 }
 html.is-mobile .mb-top-btn {
@@ -108,6 +122,10 @@ html.is-mobile .topbar-actions .pill-btn {
 /* ==================== 主内容与原生手机歌曲列表 ==================== */
 html.is-mobile .content {
   padding: 14px 14px 20px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: hidden;
 }
 html.is-mobile .page-header {
   flex-direction: column;
@@ -142,11 +160,18 @@ html.is-mobile .track-table-head {
   display: none;
 }
 html.is-mobile .track-row {
-  grid-template-columns: 1fr auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 10px;
   padding: 9px 4px;
   border-radius: 10px;
   border-bottom: 1px solid var(--border);
+  max-width: 100%;
+  overflow: hidden;
+}
+html.is-mobile .track-main,
+html.is-mobile .track-text {
+  min-width: 0;
+  overflow: hidden;
 }
 html.is-mobile .track-idx,
 html.is-mobile .track-album,
@@ -202,9 +227,10 @@ html.is-mobile .seg-group {
 /* ==================== 手机端「我的音乐」总览主页 ==================== */
 .mine-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 10px;
   margin-bottom: 14px;
+  width: 100%;
 }
 .mine-tile {
   padding: 14px 12px;
@@ -217,6 +243,8 @@ html.is-mobile .seg-group {
   gap: 11px;
   text-align: left;
   cursor: pointer;
+  min-width: 0;
+  overflow: hidden;
 }
 .mine-tile:active {
   background: var(--surface-hover);
@@ -342,19 +370,43 @@ html.is-mobile .player-bar {
   grid-column: 1;
   grid-row: 2;
   height: 58px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
 }
 html.is-mobile .bar-inner {
   display: flex !important;
   align-items: center;
   justify-content: space-between;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
   padding: 0 12px;
   gap: 8px;
+  overflow: hidden;
 }
 html.is-mobile .bar-left {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-width: 0;
-  width: auto;
+  width: 0;
+  max-width: 100%;
   gap: 10px;
+  overflow: hidden;
+}
+html.is-mobile .bar-meta {
+  flex: 1 1 0;
+  min-width: 0;
+  width: 0;
+  overflow: hidden;
+}
+html.is-mobile .bar-title,
+html.is-mobile .bar-artist {
+  display: block;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 html.is-mobile .bar-cover-box {
   width: 40px;
@@ -403,12 +455,16 @@ html.is-mobile .bar-right #queue-toggle-btn {
 html.is-mobile .mobile-bottom-nav {
   grid-column: 1;
   grid-row: 3;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   align-items: center;
   background: var(--bg-sidebar);
   border-top: 1px solid var(--border);
   padding-bottom: env(safe-area-inset-bottom, 0px);
+  overflow: hidden;
   z-index: 25;
 }
 html.is-mobile .mb-nav-btn {
@@ -552,6 +608,8 @@ html.is-mobile .stage-header-meta {
 html.is-mobile .stage-right h1 {
   font-size: 20px;
   line-height: 1.3;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 html.is-mobile .stage-sub {
   font-size: 13px;
