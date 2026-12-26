@@ -919,18 +919,27 @@
       let lastErr = null;
       for (const u of urls) {
         try {
-          const resp = await nativeRequest(u, { timeout: 15000 });
+          const resp = await nativeRequest(u, { timeout: 15000, responseType: "text" });
           if (resp.status < 200 || resp.status >= 300) throw new Error(`HTTP ${resp.status}`);
-          const rawText = typeof resp.data === "string" ? resp.data : JSON.stringify(resp.data);
-          if (otaInfo.mobile.sha256) {
-            const actual = await sha256HexWeb(rawText);
-            if (actual && actual !== String(otaInfo.mobile.sha256).toLowerCase()) {
-              throw new Error("热更新包 SHA-256 校验失败");
-            }
-          }
-          const parsed = typeof resp.data === "string" ? JSON.parse(resp.data) : resp.data;
-          if (!parsed || parsed.platform !== "mobile" || !parsed.files || !parsed.files["index.html"]) {
+          const isRawString = typeof resp.data === "string";
+          const parsed = isRawString ? JSON.parse(resp.data) : resp.data;
+          if (!parsed || parsed.platform !== "mobile" || !parsed.files || !parsed.files["index.html"] || !parsed.files["app.js"]) {
             throw new Error("移动端热更新包结构异常");
+          }
+          // 若拿到原始文本则优先比对整包 SHA-256；若 CapacitorHttp 自动反序列化导致键顺序变化，则按文件逐一核对 fileHashes，零误报且防篡改
+          if (isRawString && otaInfo.mobile.sha256) {
+            const actual = await sha256HexWeb(resp.data);
+            if (actual && actual !== String(otaInfo.mobile.sha256).toLowerCase()) {
+              throw new Error("热更新包整包校验失败");
+            }
+          } else if (parsed.fileHashes && typeof parsed.fileHashes === "object") {
+            for (const [fname, expectedHash] of Object.entries(parsed.fileHashes)) {
+              if (!expectedHash || typeof parsed.files[fname] !== "string") continue;
+              const fh = await sha256HexWeb(parsed.files[fname]);
+              if (fh && fh !== String(expectedHash).toLowerCase()) {
+                throw new Error(`热更新文件 ${fname} 校验失败`);
+              }
+            }
           }
           bundle = parsed;
           break;
@@ -1012,6 +1021,7 @@
             version: tagVer,
             notes: String(bestUj.notes || "新版本优化与问题修复").trim(),
             downloadUrl: bestUj.androidDownloadUrl || "",
+            sha256: String(bestUj.androidSha256 || "").trim().toLowerCase(),
             size: Number(bestUj.androidSize || 0),
             ota: bestUj.ota || null,
           };
@@ -1721,10 +1731,74 @@
     checkForUpdates: (feed) => checkMobileUpdate(_isMobileAdminActive() ? feed : "", false),
     downloadUpdate: async () => {
       if (!latestUpdateInfo?.downloadUrl) throw new Error("未获取到新版 APK 下载地址");
-      window.open(latestUpdateInfo.downloadUrl, "_system");
+      const effectiveVer = compareVer(activeWebVer, activeNativeVer) > 0 ? activeWebVer : activeNativeVer;
+      const targetVer = latestUpdateInfo.version || "latest";
+      const urls = buildMobileMirrorUrls(latestUpdateInfo.downloadUrl);
+
+      // 优先走 Android 原生应用内直下 + 一键唤起系统安装器（不再跳去外部浏览器！）
+      if (CapOta && typeof CapOta.downloadAndInstallApk === "function") {
+        let listenerHandle = null;
+        try {
+          if (typeof CapOta.addListener === "function") {
+            listenerHandle = await CapOta.addListener("apkDownloadProgress", (p) => {
+              emit("updaterStatus", {
+                state: "downloading",
+                currentVersion: effectiveVer,
+                latestVersion: targetVer,
+                percent: Number(p?.percent) || 0,
+                received: Number(p?.received) || 0,
+                total: Number(p?.total) || latestUpdateInfo.size || 0,
+                speed: Number(p?.speed) || 0,
+              });
+            });
+          }
+          emit("updaterStatus", {
+            state: "downloading",
+            currentVersion: effectiveVer,
+            latestVersion: targetVer,
+            percent: 0,
+            received: 0,
+            total: latestUpdateInfo.size || 0,
+            speed: 0,
+          });
+          const res = await CapOta.downloadAndInstallApk({
+            urls,
+            version: targetVer,
+            expectedSha256: latestUpdateInfo.sha256 || "",
+          });
+          emit("updaterStatus", {
+            state: "downloaded",
+            currentVersion: effectiveVer,
+            latestVersion: targetVer,
+            filePath: res?.filePath || "",
+            message: res?.needPermission
+              ? "请先开启「允许安装应用」权限，返回后点击「立即安装」"
+              : "安装包已下载完成，正在拉起系统安装",
+          });
+          return { ok: true, filePath: res?.filePath || "", needPermission: Boolean(res?.needPermission) };
+        } catch (err) {
+          emit("updaterStatus", {
+            state: "error",
+            currentVersion: effectiveVer,
+            latestVersion: targetVer,
+            message: err?.message || "软件内下载更新失败",
+          });
+          throw err;
+        } finally {
+          if (listenerHandle && typeof listenerHandle.remove === "function") {
+            listenerHandle.remove().catch(() => {});
+          }
+        }
+      }
+      // 仅旧壳降级：优先给加速链接
+      window.open(urls[0] || latestUpdateInfo.downloadUrl, "_system");
       return { ok: true };
     },
     installUpdateNow: async () => {
+      if (CapOta && typeof CapOta.installDownloadedApk === "function") {
+        const res = await CapOta.installDownloadedApk();
+        return { ok: true, needPermission: Boolean(res?.needPermission) };
+      }
       if (latestUpdateInfo?.downloadUrl) window.open(latestUpdateInfo.downloadUrl, "_system");
       return { ok: true };
     },

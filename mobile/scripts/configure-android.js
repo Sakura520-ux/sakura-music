@@ -31,6 +31,7 @@ const extraPerms = [
   "android.permission.ACCESS_NETWORK_STATE",
   "android.permission.WAKE_LOCK",
   "android.permission.RECORD_AUDIO",
+  "android.permission.REQUEST_INSTALL_PACKAGES",
 ];
 for (const perm of extraPerms) {
   if (!manifest.includes(perm)) {
@@ -129,6 +130,19 @@ for (const d of densities) {
   }
 }
 
+// 3.5 为应用内直接下载并安装 APK 配置 FileProvider cache-path
+const filePathsXml = path.join(resDir, "xml", "file_paths.xml");
+if (fs.existsSync(filePathsXml)) {
+  let fp = fs.readFileSync(filePathsXml, "utf8");
+  if (!fp.includes("sakura_updates")) {
+    fp = fp.replace(
+      "</paths>",
+      '    <cache-path name="sakura_updates" path="sakura-updates/" />\n</paths>'
+    );
+    fs.writeFileSync(filePathsXml, fp, "utf8");
+  }
+}
+
 // 4. 注入 Android 原生应用内热更新插件（SakuraOTAPlugin）与防白屏自愈回滚 MainActivity
 const javaPkgDir = path.join(appDir, "src", "main", "java", "com", "sakura", "musicplayer");
 fs.mkdirSync(javaPkgDir, { recursive: true });
@@ -136,7 +150,13 @@ fs.mkdirSync(javaPkgDir, { recursive: true });
 const otaPluginJava = `package com.sakura.musicplayer;
 
 import android.content.Context;
+import android.content.Intent;
 import android.content.pm.PackageInfo;
+import android.net.Uri;
+import android.os.Build;
+import android.provider.Settings;
+import androidx.core.content.FileProvider;
+import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -147,14 +167,21 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.ArrayList;
 import java.util.Iterator;
+import java.util.List;
 
 @CapacitorPlugin(name = "SakuraOTA")
 public class SakuraOTAPlugin extends Plugin {
     public static final String OTA_DIR_NAME = "sakura-ota";
     public static final String OTA_TMP_NAME = "sakura-ota-tmp";
     public static final String OTA_META_NAME = "ota-meta.json";
+    private volatile File lastDownloadedApk = null;
+    private volatile boolean isApkDownloading = false;
 
     public static String getNativeVersion(Context ctx) {
         try {
@@ -204,6 +231,205 @@ public class SakuraOTAPlugin extends Plugin {
                 fos.write(buf, 0, len);
             }
         } catch (Exception ignored) {
+        }
+    }
+
+    private static String bytesToHex(byte[] bytes) {
+        StringBuilder sb = new StringBuilder(bytes.length * 2);
+        for (byte b : bytes) {
+            sb.append(String.format("%02x", b & 0xff));
+        }
+        return sb.toString();
+    }
+
+    private boolean launchApkInstaller(File apkFile) {
+        Context ctx = getContext();
+        if (apkFile == null || !apkFile.exists()) return false;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            if (!ctx.getPackageManager().canRequestPackageInstalls()) {
+                Intent permIntent = new Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:" + ctx.getPackageName())
+                );
+                permIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                ctx.startActivity(permIntent);
+                return false;
+            }
+        }
+        Uri apkUri = FileProvider.getUriForFile(ctx, ctx.getPackageName() + ".fileprovider", apkFile);
+        Intent intent = new Intent(Intent.ACTION_VIEW);
+        intent.setDataAndType(apkUri, "application/vnd.android.package-archive");
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+        ctx.startActivity(intent);
+        return true;
+    }
+
+    private String downloadSingleApk(String targetUrl, File destFile, String version) throws Exception {
+        String currentUrl = targetUrl;
+        HttpURLConnection conn = null;
+        for (int hops = 0; hops < 6; hops++) {
+            URL url = new URL(currentUrl);
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setInstanceFollowRedirects(false);
+            conn.setConnectTimeout(15000);
+            conn.setReadTimeout(25000);
+            conn.setRequestProperty("User-Agent", "Sakura-Android-Updater/1.1");
+            int code = conn.getResponseCode();
+            if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                String loc = conn.getHeaderField("Location");
+                conn.disconnect();
+                if (loc == null || loc.isEmpty()) throw new Exception("重定向地址为空");
+                currentUrl = new URL(url, loc).toString();
+                continue;
+            }
+            if (code < 200 || code >= 300) {
+                conn.disconnect();
+                throw new Exception("HTTP " + code);
+            }
+            break;
+        }
+        if (conn == null) throw new Exception("无法建立下载连接");
+
+        long total = conn.getContentLengthLong();
+        File parent = destFile.getParentFile();
+        if (parent != null) parent.mkdirs();
+        File partFile = new File(destFile.getAbsolutePath() + ".part");
+        MessageDigest md = MessageDigest.getInstance("SHA-256");
+        long received = 0;
+        long lastEmit = System.currentTimeMillis();
+        long lastBytes = 0;
+
+        try (InputStream is = conn.getInputStream();
+             FileOutputStream fos = new FileOutputStream(partFile)) {
+            byte[] buf = new byte[16384];
+            int len;
+            while ((len = is.read(buf)) > 0) {
+                fos.write(buf, 0, len);
+                md.update(buf, 0, len);
+                received += len;
+                long now = System.currentTimeMillis();
+                if (now - lastEmit >= 180) {
+                    double dt = Math.max(0.1, (now - lastEmit) / 1000.0);
+                    long speed = Math.round((received - lastBytes) / dt);
+                    int percent = total > 0 ? (int) Math.min(99, Math.round((received * 100.0) / total)) : 0;
+                    JSObject ev = new JSObject();
+                    ev.put("version", version);
+                    ev.put("percent", percent);
+                    ev.put("received", received);
+                    ev.put("total", total > 0 ? total : 0);
+                    ev.put("speed", speed);
+                    notifyListeners("apkDownloadProgress", ev);
+                    lastEmit = now;
+                    lastBytes = received;
+                }
+            }
+        } catch (Exception e) {
+            partFile.delete();
+            throw e;
+        } finally {
+            conn.disconnect();
+        }
+
+        if (received < 500_000) {
+            partFile.delete();
+            throw new Exception("下载文件不完整");
+        }
+        if (destFile.exists()) destFile.delete();
+        if (!partFile.renameTo(destFile)) {
+            partFile.delete();
+            throw new Exception("保存安装包失败");
+        }
+        JSObject doneEv = new JSObject();
+        doneEv.put("version", version);
+        doneEv.put("percent", 100);
+        doneEv.put("received", received);
+        doneEv.put("total", total > 0 ? total : received);
+        doneEv.put("speed", 0);
+        notifyListeners("apkDownloadProgress", doneEv);
+        return bytesToHex(md.digest());
+    }
+
+    @PluginMethod
+    public void downloadAndInstallApk(PluginCall call) {
+        if (isApkDownloading) {
+            call.reject("新版本正在软件内下载中，请稍候");
+            return;
+        }
+        JSArray rawUrls = call.getArray("urls");
+        String singleUrl = call.getString("url", "");
+        String version = call.getString("version", "latest");
+        String expectedSha = call.getString("expectedSha256", "");
+        List<String> urls = new ArrayList<>();
+        if (rawUrls != null) {
+            for (int i = 0; i < rawUrls.length(); i++) {
+                String u = rawUrls.optString(i, "").trim();
+                if (!u.isEmpty()) urls.add(u);
+            }
+        }
+        if (urls.isEmpty() && singleUrl != null && !singleUrl.trim().isEmpty()) {
+            urls.add(singleUrl.trim());
+        }
+        if (urls.isEmpty()) {
+            call.reject("缺少安装包下载地址");
+            return;
+        }
+
+        isApkDownloading = true;
+        final String safeVer = version.replaceAll("[^0-9A-Za-z._-]", "");
+        final String expectLower = expectedSha == null ? "" : expectedSha.trim().toLowerCase();
+        new Thread(() -> {
+            try {
+                File updateDir = new File(getContext().getCacheDir(), "sakura-updates");
+                File destFile = new File(updateDir, "Sakura-" + (safeVer.isEmpty() ? "latest" : safeVer) + ".apk");
+                Exception lastErr = null;
+                boolean downloaded = false;
+                for (String u : urls) {
+                    try {
+                        String actualSha = downloadSingleApk(u, destFile, version);
+                        if (!expectLower.isEmpty() && !expectLower.equals(actualSha)) {
+                            destFile.delete();
+                            throw new Exception("安装包 SHA-256 校验失败，切换下一线路");
+                        }
+                        downloaded = true;
+                        break;
+                    } catch (Exception e) {
+                        lastErr = e;
+                    }
+                }
+                if (!downloaded) {
+                    throw lastErr != null ? lastErr : new Exception("下载安装包失败");
+                }
+                lastDownloadedApk = destFile;
+                final boolean launched = launchApkInstaller(destFile);
+                JSObject ret = new JSObject();
+                ret.put("ok", true);
+                ret.put("filePath", destFile.getAbsolutePath());
+                ret.put("launched", launched);
+                ret.put("needPermission", !launched);
+                call.resolve(ret);
+            } catch (Exception e) {
+                call.reject("应用内下载更新失败: " + e.getMessage());
+            } finally {
+                isApkDownloading = false;
+            }
+        }).start();
+    }
+
+    @PluginMethod
+    public void installDownloadedApk(PluginCall call) {
+        if (lastDownloadedApk == null || !lastDownloadedApk.exists()) {
+            call.reject("尚未下载新版安装包");
+            return;
+        }
+        try {
+            boolean launched = launchApkInstaller(lastDownloadedApk);
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            ret.put("launched", launched);
+            ret.put("needPermission", !launched);
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("启动系统安装器失败: " + e.getMessage());
         }
     }
 

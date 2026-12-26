@@ -122,11 +122,30 @@ jobs:
       - name: 编译并签名 Android Release APK（正规 V1 + V2 + V3 全签名与强验签门禁）
         working-directory: mobile/android
         run: |
-          # 生成或复用标准 JKS 签名密钥（若配置了 ANDROID_KEYSTORE_BASE64 Secret 则复用固定签名以支持无缝覆盖升级）
+          # 生成或复用永久签名密钥（支持 JKS 或 PKCS12 Secret 自动归一化为标准 JKS，彻底杜绝覆盖升级签名冲突）
           if [ -n "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" ]; then
-            echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > sakura.keystore
+            echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > sakura.raw.ks
             KS_PASS="${{ secrets.ANDROID_KEYSTORE_PASS }}"
             KEY_ALIAS="${{ secrets.ANDROID_KEY_ALIAS }}"
+            MAGIC=$(od -An -tx1 -N4 sakura.raw.ks | tr -d ' \n')
+            if [ "$MAGIC" = "feedfeed" ]; then
+              mv -f sakura.raw.ks sakura.keystore
+            else
+              SRC_ALIAS=$(keytool -list -keystore sakura.raw.ks -storetype PKCS12 -storepass "$KS_PASS" | awk -F',' '/PrivateKeyEntry/{print $1; exit}' | xargs)
+              echo "Converting fixed PKCS12 keystore (alias=${SRC_ALIAS:-auto}) -> standard JKS (alias=$KEY_ALIAS)"
+              if [ -n "$SRC_ALIAS" ]; then
+                keytool -importkeystore \
+                  -srckeystore sakura.raw.ks -srcstoretype PKCS12 -srcstorepass "$KS_PASS" -srcalias "$SRC_ALIAS" \
+                  -destkeystore sakura.keystore -deststoretype JKS -deststorepass "$KS_PASS" \
+                  -destalias "$KEY_ALIAS" -destkeypass "$KS_PASS"
+              else
+                keytool -importkeystore \
+                  -srckeystore sakura.raw.ks -srcstoretype PKCS12 -srcstorepass "$KS_PASS" \
+                  -destkeystore sakura.keystore -deststoretype JKS -deststorepass "$KS_PASS" \
+                  -destalias "$KEY_ALIAS" -destkeypass "$KS_PASS"
+              fi
+              rm -f sakura.raw.ks
+            fi
           else
             KS_PASS="sakura2026"
             KEY_ALIAS="sakura"

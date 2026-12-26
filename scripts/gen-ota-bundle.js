@@ -26,10 +26,13 @@ function buildDesktopOta() {
     "taskbar-lyric.html",
   ];
   const files = {};
+  const fileHashes = {};
   for (const name of fileList) {
     const fp = path.join(rendererDir, name);
     if (fs.existsSync(fp)) {
-      files[name] = fs.readFileSync(fp, "utf8");
+      const text = fs.readFileSync(fp, "utf8");
+      files[name] = text;
+      fileHashes[name] = sha256Buffer(Buffer.from(text, "utf8"));
     }
   }
   const bundle = {
@@ -38,6 +41,7 @@ function buildDesktopOta() {
     webVersion: version,
     minNativeVersion,
     builtAt: new Date().toISOString(),
+    fileHashes,
     files,
   };
   const jsonBuf = Buffer.from(JSON.stringify(bundle), "utf8");
@@ -67,10 +71,13 @@ function buildMobileOta() {
     "mobile-meta.js",
   ];
   const files = {};
+  const fileHashes = {};
   for (const name of fileList) {
     const fp = path.join(wwwDir, name);
     if (fs.existsSync(fp)) {
-      files[name] = fs.readFileSync(fp, "utf8");
+      const text = fs.readFileSync(fp, "utf8");
+      files[name] = text;
+      fileHashes[name] = sha256Buffer(Buffer.from(text, "utf8"));
     }
   }
   const bundle = {
@@ -79,6 +86,7 @@ function buildMobileOta() {
     webVersion: version,
     minNativeVersion,
     builtAt: new Date().toISOString(),
+    fileHashes,
     files,
   };
   const jsonBuf = Buffer.from(JSON.stringify(bundle), "utf8");
