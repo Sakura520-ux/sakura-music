@@ -1828,47 +1828,50 @@ class PluginManager {
     return [];
   }
 
-  // 每日推荐：结合用户常听歌手与热门精选，按当天日期生成 30 首专属曲目
-  async getDailyRecommend(seedArtists = [], refreshSalt = 0) {
-    const todayKey = new Date().toISOString().slice(0, 10);
-    const seedStr = `${todayKey}_${refreshSalt}`;
-    let hash = 2166136261;
-    for (let i = 0; i < seedStr.length; i++) {
-      hash ^= seedStr.charCodeAt(i);
-      hash = Math.imul(hash, 16777619);
-    }
-    const rand = () => {
-      hash += 0x6d2b79f5;
-      let t = Math.imul(hash ^ (hash >>> 15), 1 | hash);
-      t ^= t + Math.imul(t ^ (t >>> 7), 61 | t);
-      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-    };
-
+  // 每日推荐：从 13 个多元榜单池 + 用户常听歌手动态随机抽选 30 首不重样好歌
+  async getDailyRecommend(seedArtists = []) {
+    if (!this._recentDailyHistory) this._recentDailyHistory = [];
     const shuffle = (arr) => {
       const copy = arr.slice();
       for (let i = copy.length - 1; i > 0; i--) {
-        const j = Math.floor(rand() * (i + 1));
+        const j = Math.floor(Math.random() * (i + 1));
         [copy[i], copy[j]] = [copy[j], copy[i]];
       }
       return copy;
     };
 
-    const pool = [];
+    const recentSet = new Set(this._recentDailyHistory);
     const seen = new Set();
+    const freshPool = [];
+    const fallbackPool = [];
     const pushSong = (s, reason) => {
       const k = `${s.title}::${s.artist}`;
       if (!s.title || seen.has(k)) return;
       seen.add(k);
-      pool.push(Object.assign({}, s, { _reason: reason }));
+      const item = Object.assign({}, s, { _reason: reason });
+      if (recentSet.has(k)) fallbackPool.push(item);
+      else freshPool.push(item);
     };
 
-    // 1. 拉取热门精选池（热歌/飙升/新歌/原创）
-    const chartIds = [
+    // 1. 从 13 个多元曲库池随机抽取 5 个（2 个主流热歌/新歌/飙升 + 3 个随机流派精选），每次百首级新鲜池
+    const corePool = [
       { id: "3778678", reason: "全站热歌" },
       { id: "19723756", reason: "今日飙升" },
       { id: "3779629", reason: "新歌精选" },
       { id: "2884035", reason: "宝藏原创" },
     ];
+    const stylePool = [
+      { id: "2809513713", reason: "欧美热歌" },
+      { id: "6723173524", reason: "热门潮流" },
+      { id: "991319590", reason: "说唱精选" },
+      { id: "5059642708", reason: "民谣精选" },
+      { id: "5059633707", reason: "摇滚精选" },
+      { id: "1978921795", reason: "电音律动" },
+      { id: "71385702", reason: "ACG 精选" },
+      { id: "5059644681", reason: "日语精选" },
+      { id: "745956260", reason: "韩语精选" },
+    ];
+    const chartIds = [...shuffle(corePool).slice(0, 2), ...shuffle(stylePool).slice(0, 3)];
     const owner = this._getDefaultScriptForLx("wy");
     const ownerFields = owner
       ? { _sourceId: owner.id, _pluginId: owner.id, _lxSource: "wy", _platform: owner.managed ? "Sakura" : owner.name }
@@ -1876,24 +1879,30 @@ class PluginManager {
 
     const chartResults = await Promise.all(chartIds.map((c) => fetchPublicWyChart(c.id).catch(() => [])));
     chartResults.forEach((list, idx) => {
-      for (const s of shuffle(list).slice(0, 12)) {
+      for (const s of shuffle(list).slice(0, 14)) {
         pushSong(Object.assign({}, s, ownerFields), chartIds[idx].reason);
       }
     });
 
-    // 2. 融合用户收藏/最近播放的常听歌手（最多取 3 位）
-    const uniqueArtists = [...new Set((seedArtists || []).map((a) => String(a || "").split(/[\/,、]/)[0].trim()).filter((a) => a && a !== "未知歌手" && a !== "本地音频"))];
+    // 2. 融合用户收藏/最近播放的常听歌手（并发随机翻页，每次拉取不同歌曲）
+    const uniqueArtists = [...new Set((seedArtists || []).map((a) => String(a || "").split(/[\/,、&]/)[0].trim()).filter((a) => a && a !== "未知歌手" && a !== "本地音频"))];
     const pickedArtists = shuffle(uniqueArtists).slice(0, 3);
-    for (const art of pickedArtists) {
-      try {
-        const r = await searchForLxSource("wy", art, 1);
-        for (const s of shuffle(r.data || []).slice(0, 4)) {
-          pushSong(Object.assign({}, s, ownerFields), `常听 · ${art}`);
-        }
-      } catch (_) {}
-    }
+    await Promise.all(
+      pickedArtists.map(async (art) => {
+        try {
+          const page = Math.random() < 0.45 ? 2 : 1;
+          const r = await searchForLxSource("wy", art, page);
+          for (const s of shuffle(r.data || []).slice(0, 5)) {
+            pushSong(Object.assign({}, s, ownerFields), `常听 · ${art}`);
+          }
+        } catch (_) {}
+      })
+    );
 
-    return shuffle(pool).slice(0, 30);
+    const finalList = [...shuffle(freshPool), ...shuffle(fallbackPool)].slice(0, 30);
+    finalList.forEach((s) => this._recentDailyHistory.push(`${s.title}::${s.artist}`));
+    while (this._recentDailyHistory.length > 90) this._recentDailyHistory.shift();
+    return finalList;
   }
 
   // 歌词片段全文精准识曲（记住任意半句歌词秒出原曲）

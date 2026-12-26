@@ -1144,12 +1144,29 @@
     { id: "2884035", title: "原创榜" },
   ];
 
-  async function fetchWyChart(chartId) {
+  const DAILY_CHART_POOL = [
+    { id: "3778678", reason: "全站热歌" },
+    { id: "19723756", reason: "今日飙升" },
+    { id: "3779629", reason: "新歌精选" },
+    { id: "2884035", reason: "宝藏原创" },
+    { id: "2809513713", reason: "欧美热歌" },
+    { id: "6723173524", reason: "热门潮流" },
+    { id: "991319590", reason: "说唱精选" },
+    { id: "5059642708", reason: "民谣精选" },
+    { id: "5059633707", reason: "摇滚精选" },
+    { id: "1978921795", reason: "电音律动" },
+    { id: "71385702", reason: "ACG 精选" },
+    { id: "5059644681", reason: "日语精选" },
+    { id: "745956260", reason: "韩语精选" },
+  ];
+  const recentDailyHistory = [];
+
+  async function fetchWyChart(chartId, limit = 100) {
     const res = parseJsonLoose(
-      (await nativeRequest(`https://music.163.com/api/v6/playlist/detail?id=${chartId}&n=50`, { headers: { referer: "https://music.163.com/" } })).data
+      (await nativeRequest(`https://music.163.com/api/v6/playlist/detail?id=${chartId}&n=${limit}`, { headers: { referer: "https://music.163.com/" } })).data
     );
     const owner = managedInstances[0];
-    return (res?.playlist?.tracks || []).slice(0, 50).map((s) => ({
+    return (res?.playlist?.tracks || []).slice(0, limit).map((s) => ({
       id: String(s.id), songmid: String(s.id), title: s.name || "",
       artist: (s.ar || []).map((a) => a.name).join(" / "), album: s.al?.name || "",
       artwork: fixImg(s.al?.picUrl || ""), duration: Math.round((s.dt || 0) / 1000),
@@ -1527,13 +1544,71 @@
     getSongComments: (song, page, opts) => fetchSongComments(song, page || 1, opts || {}),
     getDiscoverCharts: async () => ({ mode: "wy_public", charts: PUBLIC_WY_CHARTS }),
     getDiscoverChartSongs: async (_, __, chart) => fetchWyChart(chart.id),
-    getDailyRecommend: async (seedArtists = [], salt = 0) => {
+    getDailyRecommend: async (seedArtists = []) => {
       await ensureManagedReady();
-      const lists = await Promise.all(["3778678", "19723756", "3779629"].map((id) => fetchWyChart(id).catch(() => [])));
-      const merged = lists.flat();
+      const shuffle = (arr) => {
+        const a = arr.slice();
+        for (let i = a.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [a[i], a[j]] = [a[j], a[i]];
+        }
+        return a;
+      };
+      // 每次从 13 个多元榜单大池随机抽 5 个（含主流热歌 + 风格精选），确保超千首动态曲库不重样
+      const coreCharts = shuffle(DAILY_CHART_POOL.slice(0, 4)).slice(0, 2);
+      const styleCharts = shuffle(DAILY_CHART_POOL.slice(4)).slice(0, 3);
+      const chosenCharts = [...coreCharts, ...styleCharts];
+
+      const chartLists = await Promise.all(
+        chosenCharts.map((c) => fetchWyChart(c.id, 100).then((list) => ({ reason: c.reason, list })).catch(() => ({ reason: c.reason, list: [] })))
+      );
+
+      // 融合用户收藏与最近播放的常听歌手（并发随机翻页拉取新歌）
+      const owner = managedInstances[0];
+      const uniqueArtists = [...new Set((seedArtists || []).map((a) => String(a || "").split(/[\/,、&]/)[0].trim()).filter((a) => a && a !== "未知歌手" && a !== "本地音频"))];
+      const pickedArtists = shuffle(uniqueArtists).slice(0, 3);
+      const artistLists = await Promise.all(
+        pickedArtists.map(async (art) => {
+          try {
+            const page = Math.random() < 0.45 ? 2 : 1;
+            const r = await searchForLxSource("wy", art, page);
+            return {
+              reason: `常听 · ${art}`,
+              list: (r.data || []).map((x) =>
+                Object.assign({}, x, { _lxSource: "wy", _sourceId: owner ? owner.id : "", _pluginId: owner ? owner.id : "", _platform: "Sakura" })
+              ),
+            };
+          } catch (_) {
+            return { reason: `常听 · ${art}`, list: [] };
+          }
+        })
+      );
+
+      const recentSet = new Set(recentDailyHistory);
       const seen = new Set();
-      const uniq = merged.filter((s) => { const k = `${s.title}::${s.artist}`; if (seen.has(k)) return false; seen.add(k); return true; });
-      return uniq.sort(() => Math.sin(++salt * 9999) - 0.5).slice(0, 30);
+      const freshPool = [];
+      const fallbackPool = [];
+      const pushSong = (s, reason) => {
+        if (!s || !s.title) return;
+        const k = `${s.title}::${s.artist}`;
+        if (seen.has(k)) return;
+        seen.add(k);
+        const item = Object.assign({}, s, { _reason: reason });
+        if (recentSet.has(k)) fallbackPool.push(item);
+        else freshPool.push(item);
+      };
+
+      chartLists.forEach(({ reason, list }) => {
+        for (const s of shuffle(list).slice(0, 14)) pushSong(s, reason);
+      });
+      artistLists.forEach(({ reason, list }) => {
+        for (const s of shuffle(list).slice(0, 5)) pushSong(s, reason);
+      });
+
+      const finalList = [...shuffle(freshPool), ...shuffle(fallbackPool)].slice(0, 30);
+      finalList.forEach((s) => recentDailyHistory.push(`${s.title}::${s.artist}`));
+      while (recentDailyHistory.length > 90) recentDailyHistory.shift();
+      return finalList;
     },
     recognizeByLyric: async (snippet) => {
       const res = parseJsonLoose((await nativeRequest("https://music.163.com/api/cloudsearch/pc", { params: { s: snippet, type: 1006, offset: 0, limit: 15 }, headers: { referer: "https://music.163.com/" } })).data);
