@@ -91,12 +91,14 @@ contextBridge.exposeInMainWorld("api", {
   exportBackup: () => ipcRenderer.invoke("backup:export"),
   importBackup: () => ipcRenderer.invoke("backup:import"),
 
-  // 实时推送更新（修改推送源地址需主进程管理员令牌鉴权）
+  // 实时推送更新 & 应用内秒级热更新（OTA）
   getUpdaterInfo: () => ipcRenderer.invoke("updater:get-info", _adminSessionToken),
   saveUpdaterConfig: (cfg) => ipcRenderer.invoke("updater:save-config", cfg, _adminSessionToken),
   checkForUpdates: (feedUrl) => ipcRenderer.invoke("updater:check", feedUrl, _adminSessionToken),
   downloadUpdate: () => ipcRenderer.invoke("updater:download"),
   installUpdateNow: () => ipcRenderer.invoke("updater:install"),
+  otaMarkReady: () => ipcRenderer.invoke("ota:mark-ready"),
+  otaApplyNow: () => ipcRenderer.invoke("ota:apply-now"),
   onUpdaterStatus: (cb) => ipcRenderer.on("updater:status", (_, data) => cb(data)),
   onOpenUpdaterModal: (cb) => ipcRenderer.on("updater:open-modal", () => cb()),
 });

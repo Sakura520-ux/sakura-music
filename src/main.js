@@ -496,6 +496,80 @@ function scanAudioFilesInDir(dirPath, depth = 0) {
   return found;
 }
 
+let otaWatchdogTimer = null;
+let activeOtaWebVersion = "";
+
+function getOtaPaths() {
+  const dir = app.getPath("userData");
+  return {
+    otaDir: path.join(dir, "ota-renderer"),
+    metaPath: path.join(dir, "ota-meta.json"),
+    builtinDir: path.join(__dirname, "renderer"),
+  };
+}
+
+function rollbackOtaRenderer() {
+  const { otaDir, metaPath } = getOtaPaths();
+  activeOtaWebVersion = "";
+  try { fs.rmSync(otaDir, { recursive: true, force: true }); } catch (_) {}
+  try { fs.rmSync(metaPath, { force: true }); } catch (_) {}
+}
+
+function resolveRendererDir() {
+  const { otaDir, metaPath, builtinDir } = getOtaPaths();
+  try {
+    if (!fs.existsSync(metaPath) || !fs.existsSync(path.join(otaDir, "index.html"))) {
+      activeOtaWebVersion = "";
+      return { dir: builtinDir, isOta: false, needWatchdog: false };
+    }
+    const meta = JSON.parse(fs.readFileSync(metaPath, "utf8"));
+    // 若用户安装了新版完整安装包（nativeVersion 变化），自动清除旧热更包优先用新壳内置界面
+    if (!meta || meta.nativeVersion !== app.getVersion()) {
+      rollbackOtaRenderer();
+      return { dir: builtinDir, isOta: false, needWatchdog: false };
+    }
+    // 若上次启动热更包未上报 ready（崩溃/白屏），自动安全回滚至内置版
+    if (meta.status === "booting") {
+      rollbackOtaRenderer();
+      return { dir: builtinDir, isOta: false, needWatchdog: false };
+    }
+    let needWatchdog = false;
+    if (meta.status === "pending") {
+      meta.status = "booting";
+      fs.writeFileSync(metaPath, JSON.stringify(meta, null, 2), "utf8");
+      needWatchdog = true;
+    }
+    activeOtaWebVersion = String(meta.webVersion || "");
+    return { dir: otaDir, isOta: true, needWatchdog };
+  } catch (_) {
+    rollbackOtaRenderer();
+    return { dir: builtinDir, isOta: false, needWatchdog: false };
+  }
+}
+
+function loadMainRendererWithGuard() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  clearTimeout(otaWatchdogTimer);
+  otaWatchdogTimer = null;
+  const resolved = resolveRendererDir();
+  mainWindow.loadFile(path.join(resolved.dir, "index.html"));
+  if (resolved.isOta && resolved.needWatchdog) {
+    otaWatchdogTimer = setTimeout(() => {
+      rollbackOtaRenderer();
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.loadFile(path.join(__dirname, "renderer", "index.html"));
+      }
+    }, 8000);
+  }
+}
+
+function getRendererHtmlPath(fileName) {
+  const { otaDir, builtinDir } = getOtaPaths();
+  const otaCandidate = path.join(otaDir, fileName);
+  if (activeOtaWebVersion && fs.existsSync(otaCandidate)) return otaCandidate;
+  return path.join(builtinDir, fileName);
+}
+
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1200,
@@ -560,7 +634,7 @@ function createWindow() {
     }
   });
 
-  mainWindow.loadFile(path.join(__dirname, "renderer", "index.html"));
+  loadMainRendererWithGuard();
 }
 
 function createTray() {
@@ -707,7 +781,7 @@ function toggleDesktopLyricWindow() {
   lyricWindow.__fixedSize = { width: winW, height: winH };
 
   lyricWindow.setAlwaysOnTop(true, "screen-saver");
-  lyricWindow.loadFile(path.join(__dirname, "renderer", "desktop-lyric.html"));
+  lyricWindow.loadFile(getRendererHtmlPath("desktop-lyric.html"));
   lyricWindow.webContents.on("did-finish-load", () => {
     if (lyricWindow && !lyricWindow.isDestroyed()) {
       lyricWindow.webContents.send("desktop-lyric:config", savedCfg);
@@ -793,7 +867,7 @@ function toggleTaskbarLyricWindow() {
   });
   taskbarLyricWindow.__fixedBounds = { y: startY, width: winW, height: winH, maxX: full.width - winW };
   taskbarLyricWindow.setAlwaysOnTop(true, "screen-saver");
-  taskbarLyricWindow.loadFile(path.join(__dirname, "renderer", "taskbar-lyric.html"));
+  taskbarLyricWindow.loadFile(getRendererHtmlPath("taskbar-lyric.html"));
   taskbarLyricWindow.webContents.on("did-finish-load", () => {
     if (taskbarLyricWindow && !taskbarLyricWindow.isDestroyed()) {
       taskbarLyricWindow.webContents.send("taskbar-lyric:config", saved);
@@ -1278,11 +1352,13 @@ app.whenReady().then(async () => {
     };
   });
 
-  // 实时推送更新引擎（同时支持软件版本推送 + 远端加密音源静默热推送）
+  // 实时推送更新引擎（支持：1. 应用内 ~150KB 秒级 OTA 热更新；2. 远端加密音源静默热推送；3. 大版本完整安装包升级）
   liveUpdater = new LiveUpdater({
     currentVersion: app.getVersion(),
     tempDir: app.getPath("temp"),
+    userDataDir: app.getPath("userData"),
     getConfig: () => readPlayerState(),
+    getActiveWebVersion: () => activeOtaWebVersion || app.getVersion(),
     onStatus: (payload) => {
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send("updater:status", payload);
@@ -1297,11 +1373,34 @@ app.whenReady().then(async () => {
     },
   });
 
+  ipcMain.handle("ota:mark-ready", () => {
+    clearTimeout(otaWatchdogTimer);
+    otaWatchdogTimer = null;
+    try {
+      const { metaPath } = getOtaPaths();
+      if (fs.existsSync(metaPath)) {
+        const meta = JSON.parse(fs.readFileSync(metaPath, "utf8"));
+        if (meta && meta.status !== "verified") {
+          meta.status = "verified";
+          fs.writeFileSync(metaPath, JSON.stringify(meta, null, 2), "utf8");
+        }
+      }
+    } catch (_) {}
+    return { ok: true, webVersion: activeOtaWebVersion || app.getVersion() };
+  });
+
+  ipcMain.handle("ota:apply-now", () => {
+    loadMainRendererWithGuard();
+    return { ok: true };
+  });
+
   ipcMain.handle("updater:get-info", (_, token) => {
     const st = readPlayerState();
     const isAdmin = adminAuth.verifyToken(token);
     return {
-      version: app.getVersion(),
+      version: liveUpdater.getEffectiveVersion(),
+      nativeVersion: app.getVersion(),
+      stagedOtaVersion: liveUpdater.stagedOtaVersion || "",
       updateFeedUrl: isAdmin ? st.updateFeedUrl || DEFAULT_UPDATE_FEED_URL || "" : "",
       autoCheckUpdate: st.autoCheckUpdate !== false,
       latestInfo: liveUpdater.latestInfo,

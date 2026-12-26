@@ -49,7 +49,7 @@ async function fetchUpdateManifest(feedUrl) {
     pragma: "no-cache",
   };
 
-  // 1. 自动识别 GitHub 仓库地址（例如 https://github.com/user/repo）
+  // 1. 自动识别 GitHub 仓库地址（优先读取 Release 附件中的 update.json 以支持 OTA 热更与音源推送）
   const ghRepoMatch = raw.match(/^https?:\/\/github\.com\/([^/\s]+)\/([^/\s#?]+)/i);
   if (ghRepoMatch || /api\.github\.com\/repos\/.+\/releases\/latest/i.test(raw)) {
     const apiUrl = ghRepoMatch
@@ -57,20 +57,39 @@ async function fetchUpdateManifest(feedUrl) {
       : raw;
     const res = (await axios.get(apiUrl, { headers, timeout: 12000 })).data;
     const assets = Array.isArray(res?.assets) ? res.assets : [];
+    const manifestAsset = assets.find((a) => /^update\.json$/i.test(a.name || ""));
+    if (manifestAsset?.browser_download_url) {
+      try {
+        const sub = await fetchUpdateManifest(manifestAsset.browser_download_url);
+        if (!sub.notes && res?.body) sub.notes = String(res.body).trim();
+        return sub;
+      } catch (_) {}
+    }
     const exeAsset =
       assets.find((a) => /setup.*\.exe$/i.test(a.name || "")) ||
       assets.find((a) => /\.exe$/i.test(a.name || ""));
-    if (!res?.tag_name || !exeAsset?.browser_download_url) {
-      throw new Error("GitHub Release 中未找到 .exe 安装包");
+    const otaDesktopAsset = assets.find((a) => /^ota-desktop\.json$/i.test(a.name || ""));
+    if (!res?.tag_name || (!exeAsset?.browser_download_url && !otaDesktopAsset?.browser_download_url)) {
+      throw new Error("GitHub Release 中未找到可用更新包");
     }
+    const ver = normalizeVersion(res.tag_name);
     return {
-      version: normalizeVersion(res.tag_name),
+      version: ver,
       notes: String(res.body || "性能优化与问题修复").trim(),
-      downloadUrl: exeAsset.browser_download_url,
+      downloadUrl: exeAsset?.browser_download_url || "",
       sha256: "",
-      size: Number(exeAsset.size) || 0,
+      size: Number(exeAsset?.size) || 0,
       pubDate: res.published_at || "",
       force: false,
+      sources: [],
+      sourcesVersion: "",
+      ota: otaDesktopAsset?.browser_download_url
+        ? {
+            webVersion: ver,
+            minNativeVersion: "1.0.3",
+            desktop: { url: otaDesktopAsset.browser_download_url, sha256: "", size: Number(otaDesktopAsset.size) || 0 },
+          }
+        : null,
     };
   }
 
@@ -113,6 +132,27 @@ async function fetchUpdateManifest(feedUrl) {
         s && s.url ? Object.assign({}, s, { url: resolveDownloadUrl(s.url, raw) }) : s
       )
     : [];
+  const rawOta = obj.ota && typeof obj.ota === "object" ? obj.ota : null;
+  const ota = rawOta
+    ? {
+        webVersion: normalizeVersion(rawOta.webVersion || obj.version || "0.0.0"),
+        minNativeVersion: normalizeVersion(rawOta.minNativeVersion || "1.0.3"),
+        desktop: rawOta.desktop?.url
+          ? {
+              url: resolveDownloadUrl(rawOta.desktop.url, raw),
+              sha256: String(rawOta.desktop.sha256 || "").trim().toLowerCase(),
+              size: Number(rawOta.desktop.size) || 0,
+            }
+          : null,
+        mobile: rawOta.mobile?.url
+          ? {
+              url: resolveDownloadUrl(rawOta.mobile.url, raw),
+              sha256: String(rawOta.mobile.sha256 || "").trim().toLowerCase(),
+              size: Number(rawOta.mobile.size) || 0,
+            }
+          : null,
+      }
+    : null;
   return {
     version: normalizeVersion(obj.version || "0.0.0"),
     notes: String(obj.notes || obj.changelog || "新版本已发布，推荐升级体验。").trim(),
@@ -123,6 +163,7 @@ async function fetchUpdateManifest(feedUrl) {
     force: Boolean(obj.force),
     sources,
     sourcesVersion: String(obj.sourcesVersion || (sources.length ? obj.version || "" : "")),
+    ota,
   };
 }
 
@@ -226,23 +267,82 @@ function downloadFileWithSha256(targetUrl, destPath, onProgress, redirectsLeft =
 }
 
 class LiveUpdater {
-  constructor({ currentVersion, tempDir, getConfig, onStatus, onSourcesPush }) {
+  constructor({ currentVersion, tempDir, userDataDir, getConfig, getActiveWebVersion, onStatus, onSourcesPush }) {
     this.currentVersion = normalizeVersion(currentVersion);
     this.tempDir = tempDir;
+    this.userDataDir = userDataDir || tempDir;
     this.getConfig = getConfig;
+    this.getActiveWebVersion = getActiveWebVersion;
     this.onStatus = onStatus;
     this.onSourcesPush = onSourcesPush;
     this.pollTimer = null;
     this.bootTimer = null;
     this.lastNotifiedVersion = "";
     this.isDownloading = false;
+    this.isOtaStaging = false;
     this.downloadedInstallerPath = "";
+    this.stagedOtaVersion = "";
     this.latestInfo = null;
+  }
+
+  getEffectiveVersion() {
+    const activeWeb = typeof this.getActiveWebVersion === "function" ? normalizeVersion(this.getActiveWebVersion()) : this.currentVersion;
+    return compareVersions(activeWeb, this.currentVersion) > 0 ? activeWeb : this.currentVersion;
   }
 
   _emit(payload) {
     if (typeof this.onStatus === "function") {
-      this.onStatus(Object.assign({ currentVersion: this.currentVersion }, payload));
+      this.onStatus(Object.assign({ currentVersion: this.getEffectiveVersion(), nativeVersion: this.currentVersion }, payload));
+    }
+  }
+
+  async stageDesktopOta(otaInfo) {
+    if (!otaInfo?.desktop?.url || this.isOtaStaging) return null;
+    this.isOtaStaging = true;
+    const targetVer = normalizeVersion(otaInfo.webVersion);
+    const stagingPath = path.join(this.tempDir, "sakura-ota", `ota-desktop-${targetVer}.json`);
+    try {
+      const res = await downloadFileWithSha256(otaInfo.desktop.url, stagingPath, null);
+      if (otaInfo.desktop.sha256 && res.sha256 !== otaInfo.desktop.sha256) {
+        try { fs.unlinkSync(stagingPath); } catch (_) {}
+        throw new Error("热更新包完整性校验（SHA-256）失败");
+      }
+      const bundle = JSON.parse(fs.readFileSync(stagingPath, "utf8"));
+      if (!bundle || bundle.platform !== "desktop" || !bundle.files || !bundle.files["index.html"] || !bundle.files["app.js"]) {
+        throw new Error("热更新包结构不完整");
+      }
+      const tmpDir = path.join(this.userDataDir, "ota-renderer-tmp");
+      const finalDir = path.join(this.userDataDir, "ota-renderer");
+      const metaPath = path.join(this.userDataDir, "ota-meta.json");
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+      fs.mkdirSync(tmpDir, { recursive: true });
+      for (const [fname, content] of Object.entries(bundle.files)) {
+        // 严格防路径穿越：仅允许单层安全文件名
+        const safeName = path.basename(fname);
+        if (safeName !== fname || typeof content !== "string") continue;
+        fs.writeFileSync(path.join(tmpDir, safeName), content, "utf8");
+      }
+      fs.rmSync(finalDir, { recursive: true, force: true });
+      fs.renameSync(tmpDir, finalDir);
+      fs.writeFileSync(
+        metaPath,
+        JSON.stringify(
+          {
+            webVersion: targetVer,
+            nativeVersion: this.currentVersion,
+            status: "pending",
+            updatedAt: Date.now(),
+          },
+          null,
+          2
+        ),
+        "utf8"
+      );
+      try { fs.unlinkSync(stagingPath); } catch (_) {}
+      this.stagedOtaVersion = targetVer;
+      return { ok: true, webVersion: targetVer, size: res.size };
+    } finally {
+      this.isOtaStaging = false;
     }
   }
 
@@ -296,8 +396,49 @@ class LiveUpdater {
           sourcesSyncResult = await this.onSourcesPush(manifest.sources, manifest.sourcesVersion);
         } catch (_) {}
       }
-      const hasUpdate = Boolean(manifest.downloadUrl) && compareVersions(manifest.version, this.currentVersion) > 0;
+      const effectiveVer = this.getEffectiveVersion();
       this.latestInfo = manifest;
+
+      // 优先走应用内秒级热更新（OTA ~150KB，免下载 80MB 安装包，自动静默拉取就绪）
+      const ota = manifest.ota;
+      const canUseOta =
+        ota &&
+        ota.desktop &&
+        ota.desktop.url &&
+        compareVersions(ota.webVersion, effectiveVer) > 0 &&
+        compareVersions(this.currentVersion, ota.minNativeVersion || "0.0.0") >= 0;
+
+      if (canUseOta) {
+        if (this.stagedOtaVersion !== ota.webVersion) {
+          if (!silent) {
+            this._emit({ state: "checking", message: `发现新版本 v${ota.webVersion}，正在静默同步热更新包...` });
+          }
+          try {
+            await this.stageDesktopOta(ota);
+          } catch (_) {}
+        }
+        if (this.stagedOtaVersion === ota.webVersion) {
+          const isFirstPush = this.lastNotifiedVersion !== `ota:${ota.webVersion}`;
+          this.lastNotifiedVersion = `ota:${ota.webVersion}`;
+          const otaPayload = {
+            state: "ota-ready",
+            hasUpdate: true,
+            isOta: true,
+            silentPush: Boolean(silent && isFirstPush),
+            currentVersion: effectiveVer,
+            latestVersion: ota.webVersion,
+            notes: manifest.notes,
+            size: ota.desktop.size || 0,
+            pubDate: manifest.pubDate,
+          };
+          if (!silent || isFirstPush) {
+            this._emit(otaPayload);
+          }
+          return otaPayload;
+        }
+      }
+
+      const hasUpdate = Boolean(manifest.downloadUrl) && compareVersions(manifest.version, effectiveVer) > 0;
 
       if (hasUpdate) {
         const isFirstPush = this.lastNotifiedVersion !== manifest.version;
@@ -306,7 +447,7 @@ class LiveUpdater {
           state: "available",
           hasUpdate: true,
           silentPush: Boolean(silent && isFirstPush),
-          currentVersion: this.currentVersion,
+          currentVersion: effectiveVer,
           latestVersion: manifest.version,
           notes: manifest.notes,
           downloadUrl: manifest.downloadUrl,
@@ -324,10 +465,10 @@ class LiveUpdater {
       const upToDate = {
         state: "latest",
         hasUpdate: false,
-        currentVersion: this.currentVersion,
+        currentVersion: effectiveVer,
         latestVersion: manifest.version,
         notes: manifest.notes,
-        message: `当前已是最新版本 v${this.currentVersion}`,
+        message: `当前已是最新版本 v${effectiveVer}`,
       };
       if (!silent) this._emit(upToDate);
       return upToDate;

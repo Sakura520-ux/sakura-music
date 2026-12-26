@@ -70,6 +70,10 @@ function obfuscateMobileOutput() {
   const wwwDir = path.join(rootDir, "mobile", "www");
   obfuscateFile(path.join(wwwDir, "mobile-bridge.js"), BALANCED_OPTS, "browser");
   obfuscateFile(path.join(wwwDir, "app.js"), BALANCED_OPTS, "browser");
+  execSync("node scripts/gen-ota-bundle.js mobile", {
+    cwd: rootDir,
+    stdio: "inherit",
+  });
 }
 
 function runDesktopHardenedBuild() {
@@ -83,6 +87,12 @@ function runDesktopHardenedBuild() {
     obfuscateFile(path.join(srcDir, "preload.js"), HIGH_OPTS, "node");
     obfuscateFile(path.join(srcDir, "main.js"), BALANCED_OPTS, "node");
     obfuscateFile(path.join(srcDir, "renderer", "app.js"), BALANCED_OPTS, "browser");
+
+    // 基于已混淆的 renderer 生成桌面端应用内热更新包（~150KB，免重装秒级推送）
+    execSync("node scripts/gen-ota-bundle.js desktop", {
+      cwd: rootDir,
+      stdio: "inherit",
+    });
 
     execSync("npx electron-builder --win nsis --publish never", {
       cwd: rootDir,

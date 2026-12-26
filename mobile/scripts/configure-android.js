@@ -66,4 +66,263 @@ if (fs.existsSync(iconSrc)) {
   }
 }
 
-console.log(`Android 工程自动配置完成：version=${rootPkg.version}, usesCleartextTraffic=true, 图标已写入`);
+// 4. 注入 Android 原生应用内热更新插件（SakuraOTAPlugin）与防白屏自愈回滚 MainActivity
+const javaPkgDir = path.join(appDir, "src", "main", "java", "com", "sakura", "musicplayer");
+fs.mkdirSync(javaPkgDir, { recursive: true });
+
+const otaPluginJava = `package com.sakura.musicplayer;
+
+import android.content.Context;
+import android.content.pm.PackageInfo;
+import com.getcapacitor.JSObject;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+import org.json.JSONObject;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.Iterator;
+
+@CapacitorPlugin(name = "SakuraOTA")
+public class SakuraOTAPlugin extends Plugin {
+    public static final String OTA_DIR_NAME = "sakura-ota";
+    public static final String OTA_TMP_NAME = "sakura-ota-tmp";
+    public static final String OTA_META_NAME = "ota-meta.json";
+
+    public static String getNativeVersion(Context ctx) {
+        try {
+            PackageInfo pi = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0);
+            return pi.versionName != null ? pi.versionName : "1.0.0";
+        } catch (Exception e) {
+            return "1.0.0";
+        }
+    }
+
+    public static void deleteRecursive(File f) {
+        if (f == null || !f.exists()) return;
+        if (f.isDirectory()) {
+            File[] children = f.listFiles();
+            if (children != null) {
+                for (File c : children) deleteRecursive(c);
+            }
+        }
+        f.delete();
+    }
+
+    public static String readUtf8(File f) throws Exception {
+        byte[] buf = new byte[(int) f.length()];
+        try (FileInputStream fis = new FileInputStream(f)) {
+            int off = 0;
+            while (off < buf.length) {
+                int r = fis.read(buf, off, buf.length - off);
+                if (r < 0) break;
+                off += r;
+            }
+        }
+        return new String(buf, StandardCharsets.UTF_8);
+    }
+
+    public static void writeUtf8(File f, String text) throws Exception {
+        try (FileOutputStream fos = new FileOutputStream(f)) {
+            fos.write(text.getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
+    private void copyAssetIfExists(Context ctx, String assetPath, File destFile) {
+        try (InputStream is = ctx.getAssets().open(assetPath);
+             FileOutputStream fos = new FileOutputStream(destFile)) {
+            byte[] buf = new byte[8192];
+            int len;
+            while ((len = is.read(buf)) > 0) {
+                fos.write(buf, 0, len);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    @PluginMethod
+    public void getInfo(PluginCall call) {
+        Context ctx = getContext();
+        String nativeVer = getNativeVersion(ctx);
+        String webVer = nativeVer;
+        boolean isOta = false;
+        try {
+            File metaFile = new File(ctx.getFilesDir(), OTA_META_NAME);
+            File otaIndex = new File(new File(ctx.getFilesDir(), OTA_DIR_NAME), "index.html");
+            if (metaFile.exists() && otaIndex.exists()) {
+                JSONObject meta = new JSONObject(readUtf8(metaFile));
+                if (nativeVer.equals(meta.optString("nativeVersion", ""))) {
+                    String wv = meta.optString("webVersion", "");
+                    if (!wv.isEmpty()) {
+                        webVer = wv;
+                        isOta = true;
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        JSObject ret = new JSObject();
+        ret.put("nativeVersion", nativeVer);
+        ret.put("webVersion", webVer);
+        ret.put("isOta", isOta);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void stageBundle(PluginCall call) {
+        String webVersion = call.getString("webVersion", "");
+        JSObject files = call.getObject("files");
+        if (webVersion == null || webVersion.isEmpty() || files == null) {
+            call.reject("热更新包参数无效");
+            return;
+        }
+        Context ctx = getContext();
+        File tmpDir = new File(ctx.getFilesDir(), OTA_TMP_NAME);
+        File finalDir = new File(ctx.getFilesDir(), OTA_DIR_NAME);
+        File metaFile = new File(ctx.getFilesDir(), OTA_META_NAME);
+        try {
+            deleteRecursive(tmpDir);
+            if (!tmpDir.mkdirs()) throw new Exception("无法创建热更新目录");
+
+            Iterator<String> keys = files.keys();
+            int written = 0;
+            while (keys.hasNext()) {
+                String name = keys.next();
+                if (name == null || name.contains("/") || name.contains("\\\\") || name.contains("..")) continue;
+                String content = files.optString(name, null);
+                if (content == null) continue;
+                writeUtf8(new File(tmpDir, name), content);
+                written++;
+            }
+            if (written < 2 || !new File(tmpDir, "index.html").exists()) {
+                throw new Exception("热更新包缺少核心界面文件");
+            }
+
+            // 复制内置二进制资产（加密托管音源与图标），保持热更包极简 150KB
+            copyAssetIfExists(ctx, "public/core-audio.bin", new File(tmpDir, "core-audio.bin"));
+            copyAssetIfExists(ctx, "public/icon.png", new File(tmpDir, "icon.png"));
+
+            deleteRecursive(finalDir);
+            if (!tmpDir.renameTo(finalDir)) {
+                throw new Exception("切换热更新目录失败");
+            }
+
+            JSONObject meta = new JSONObject();
+            meta.put("webVersion", webVersion);
+            meta.put("nativeVersion", getNativeVersion(ctx));
+            meta.put("status", "pending");
+            meta.put("updatedAt", System.currentTimeMillis());
+            writeUtf8(metaFile, meta.toString());
+
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            ret.put("webVersion", webVersion);
+            call.resolve(ret);
+        } catch (Exception e) {
+            deleteRecursive(tmpDir);
+            call.reject("写入热更新包失败: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void applyNow(PluginCall call) {
+        Context ctx = getContext();
+        File finalDir = new File(ctx.getFilesDir(), OTA_DIR_NAME);
+        File metaFile = new File(ctx.getFilesDir(), OTA_META_NAME);
+        if (!new File(finalDir, "index.html").exists()) {
+            call.reject("未找到待生效的热更新包");
+            return;
+        }
+        try {
+            if (metaFile.exists()) {
+                JSONObject meta = new JSONObject(readUtf8(metaFile));
+                meta.put("status", "booting");
+                writeUtf8(metaFile, meta.toString());
+            }
+            final String otaPath = finalDir.getAbsolutePath();
+            getActivity().runOnUiThread(() -> {
+                if (getBridge() != null) {
+                    getBridge().setServerBasePath(otaPath);
+                }
+            });
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("应用热更新失败: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void markReady(PluginCall call) {
+        Context ctx = getContext();
+        File metaFile = new File(ctx.getFilesDir(), OTA_META_NAME);
+        try {
+            if (metaFile.exists()) {
+                JSONObject meta = new JSONObject(readUtf8(metaFile));
+                if (!"verified".equals(meta.optString("status", ""))) {
+                    meta.put("status", "verified");
+                    writeUtf8(metaFile, meta.toString());
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        call.resolve(ret);
+    }
+}
+`;
+
+const mainActivityJava = `package com.sakura.musicplayer;
+
+import android.os.Bundle;
+import com.getcapacitor.BridgeActivity;
+import org.json.JSONObject;
+import java.io.File;
+
+public class MainActivity extends BridgeActivity {
+    @Override
+    public void onCreate(Bundle savedInstanceState) {
+        registerPlugin(SakuraOTAPlugin.class);
+        super.onCreate(savedInstanceState);
+
+        // 启动检测已验证或待验证的热更新包（若上次启动白屏崩溃未上报 markReady 则自动回滚内置版）
+        try {
+            File filesDir = getFilesDir();
+            File otaDir = new File(filesDir, SakuraOTAPlugin.OTA_DIR_NAME);
+            File metaFile = new File(filesDir, SakuraOTAPlugin.OTA_META_NAME);
+            if (metaFile.exists() && new File(otaDir, "index.html").exists()) {
+                JSONObject meta = new JSONObject(SakuraOTAPlugin.readUtf8(metaFile));
+                String curNative = SakuraOTAPlugin.getNativeVersion(this);
+                String metaNative = meta.optString("nativeVersion", "");
+                String status = meta.optString("status", "");
+
+                if (!curNative.equals(metaNative) || "booting".equals(status)) {
+                    // 覆盖安装了新版 APK 或上次热更启动异常 -> 自动清理热更并回滚内置稳定版
+                    SakuraOTAPlugin.deleteRecursive(otaDir);
+                    metaFile.delete();
+                } else {
+                    if ("pending".equals(status)) {
+                        meta.put("status", "booting");
+                        SakuraOTAPlugin.writeUtf8(metaFile, meta.toString());
+                    }
+                    if (this.bridge != null) {
+                        this.bridge.setServerBasePath(otaDir.getAbsolutePath());
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+    }
+}
+`;
+
+fs.writeFileSync(path.join(javaPkgDir, "SakuraOTAPlugin.java"), otaPluginJava, "utf8");
+fs.writeFileSync(path.join(javaPkgDir, "MainActivity.java"), mainActivityJava, "utf8");
+
+console.log(`Android 工程自动配置完成：version=${rootPkg.version}, usesCleartextTraffic=true, allowBackup=false, SakuraOTA 原生热更已注入`);

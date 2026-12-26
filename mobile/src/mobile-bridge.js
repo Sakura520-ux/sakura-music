@@ -14,6 +14,29 @@
   const CapApp = Cap && Cap.Plugins ? Cap.Plugins.App : null;
   const CapFs = Cap && Cap.Plugins ? Cap.Plugins.Filesystem : null;
   const CapStatusBar = Cap && Cap.Plugins ? Cap.Plugins.StatusBar : null;
+  const CapOta = Cap && Cap.Plugins ? Cap.Plugins.SakuraOTA : null;
+
+  let activeNativeVer = META.version || "1.0.0";
+  let activeWebVer = META.version || "1.0.0";
+  let stagedOtaVersion = "";
+  let isMobileOtaStaging = false;
+
+  async function syncNativeOtaInfo() {
+    if (!CapOta || typeof CapOta.getInfo !== "function") return;
+    try {
+      const info = await CapOta.getInfo();
+      if (info?.nativeVersion) activeNativeVer = String(info.nativeVersion).replace(/^v/i, "");
+      if (info?.webVersion && compareVer(info.webVersion, activeWebVer) >= 0) {
+        activeWebVer = String(info.webVersion).replace(/^v/i, "");
+      }
+    } catch (_) {}
+  }
+
+  async function sha256HexWeb(text) {
+    if (typeof crypto === "undefined" || !crypto.subtle) return "";
+    const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+    return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("");
+  }
 
   document.documentElement.classList.add("is-mobile");
 
@@ -708,15 +731,42 @@
     return false;
   }
 
+  async function stageMobileOta(otaInfo) {
+    if (!CapOta || typeof CapOta.stageBundle !== "function" || !otaInfo?.mobile?.url || isMobileOtaStaging) return false;
+    isMobileOtaStaging = true;
+    try {
+      const resp = await nativeRequest(otaInfo.mobile.url, { timeout: 20000 });
+      const rawText = typeof resp.data === "string" ? resp.data : JSON.stringify(resp.data);
+      if (otaInfo.mobile.sha256) {
+        const actual = await sha256HexWeb(rawText);
+        if (actual && actual !== String(otaInfo.mobile.sha256).toLowerCase()) {
+          throw new Error("热更新包 SHA-256 校验失败");
+        }
+      }
+      const bundle = typeof resp.data === "string" ? JSON.parse(resp.data) : resp.data;
+      if (!bundle || bundle.platform !== "mobile" || !bundle.files || !bundle.files["index.html"]) {
+        throw new Error("移动端热更新包结构异常");
+      }
+      const targetVer = String(otaInfo.webVersion || bundle.webVersion || "").replace(/^v/i, "");
+      await CapOta.stageBundle({ webVersion: targetVer, files: bundle.files });
+      stagedOtaVersion = targetVer;
+      return true;
+    } finally {
+      isMobileOtaStaging = false;
+    }
+  }
+
   async function checkMobileUpdate(feedOverride = "", silent = false) {
+    await syncNativeOtaInfo();
+    const effectiveVer = compareVer(activeWebVer, activeNativeVer) > 0 ? activeWebVer : activeNativeVer;
     const st = loadStateLocal();
     const feed = String(feedOverride || st.updateFeedUrl || META.defaultUpdateFeedUrl || "").trim();
     if (!feed) {
-      const r = { state: "unconfigured", hasUpdate: false, currentVersion: META.version, message: "当前版本已就绪" };
+      const r = { state: "unconfigured", hasUpdate: false, currentVersion: effectiveVer, message: "当前版本已就绪" };
       if (!silent) emit("updaterStatus", r);
       return r;
     }
-    if (!silent) emit("updaterStatus", { state: "checking", currentVersion: META.version, message: "正在检查新版本..." });
+    if (!silent) emit("updaterStatus", { state: "checking", currentVersion: effectiveVer, message: "正在检查新版本..." });
     try {
       let manifest = null;
       const gh = feed.match(/^https?:\/\/github\.com\/([^/\s]+)\/([^/\s#?]+)/i);
@@ -727,17 +777,27 @@
           : `https://gitee.com/api/v5/repos/${gitee[1]}/${gitee[2].replace(/\.git$/i, "")}/releases/latest`;
         const res = parseJsonLoose((await nativeRequest(apiUrl, { timeout: 12000 })).data);
         const assets = Array.isArray(res?.assets) ? res.assets : [];
-        const apk = assets.find((a) => /\.apk$/i.test(a.name || ""));
-        const updJson = assets.find((a) => /update\.json$/i.test(a.name || ""));
+        const apk = assets.find((a) => /^Sakura-\d.*\.apk$/i.test(a.name || "")) || assets.find((a) => /\.apk$/i.test(a.name || ""));
+        const updJson = assets.find((a) => /^update\.json$/i.test(a.name || ""));
+        const otaMobileAsset = assets.find((a) => /^ota-mobile\.json$/i.test(a.name || ""));
+        let uj = null;
         if (updJson?.browser_download_url) {
-          const uj = parseJsonLoose((await nativeRequest(updJson.browser_download_url, { timeout: 10000 })).data);
-          if (uj?.sources?.length) await syncRemoteSourcesMobile(uj.sources, uj.sourcesVersion || uj.version);
+          try {
+            uj = parseJsonLoose((await nativeRequest(updJson.browser_download_url, { timeout: 10000 })).data);
+            if (uj?.sources?.length) await syncRemoteSourcesMobile(uj.sources, uj.sourcesVersion || uj.version);
+          } catch (_) {}
         }
+        const tagVer = String(uj?.version || res?.tag_name || "0.0.0").replace(/^v/i, "");
         manifest = {
-          version: String(res?.tag_name || "0.0.0").replace(/^v/i, ""),
-          notes: String(res?.body || "新版本优化与问题修复").trim(),
-          downloadUrl: apk?.browser_download_url || "",
-          size: Number(apk?.size) || 0,
+          version: tagVer,
+          notes: String(uj?.notes || res?.body || "新版本优化与问题修复").trim(),
+          downloadUrl: uj?.androidDownloadUrl || apk?.browser_download_url || "",
+          size: Number(uj?.androidSize || apk?.size || 0),
+          ota: uj?.ota || (otaMobileAsset?.browser_download_url ? {
+            webVersion: tagVer,
+            minNativeVersion: "1.0.3",
+            mobile: { url: otaMobileAsset.browser_download_url, sha256: "", size: Number(otaMobileAsset.size) || 0 },
+          } : null),
         };
       } else {
         const sep = feed.includes("?") ? "&" : "?";
@@ -752,27 +812,59 @@
           notes: String(obj?.notes || "新版本已发布").trim(),
           downloadUrl: rawApk ? new URL(rawApk, feed).toString() : "",
           size: Number(obj?.androidSize || 0),
+          ota: obj?.ota || null,
         };
       }
 
       latestUpdateInfo = manifest;
-      const hasUpdate = Boolean(manifest.downloadUrl) && compareVer(manifest.version, META.version) > 0;
+
+      // 优先走应用内 ~150KB 秒级热更新（免重新下载安装 APK！）
+      const ota = manifest.ota;
+      const otaVer = String(ota?.webVersion || "").replace(/^v/i, "");
+      const minNat = String(ota?.minNativeVersion || "1.0.3").replace(/^v/i, "");
+      const canUseOta =
+        CapOta &&
+        ota?.mobile?.url &&
+        otaVer &&
+        compareVer(otaVer, effectiveVer) > 0 &&
+        compareVer(activeNativeVer, minNat) >= 0;
+
+      if (canUseOta) {
+        if (stagedOtaVersion !== otaVer) {
+          if (!silent) emit("updaterStatus", { state: "checking", currentVersion: effectiveVer, message: `发现新版本 v${otaVer}，正在后台静默同步热更新...` });
+          try {
+            await stageMobileOta(ota);
+          } catch (_) {}
+        }
+        if (stagedOtaVersion === otaVer) {
+          const isFirst = lastPushedVer !== `ota:${otaVer}`;
+          lastPushedVer = `ota:${otaVer}`;
+          const otaPayload = {
+            state: "ota-ready", hasUpdate: true, isOta: true, silentPush: Boolean(silent && isFirst),
+            currentVersion: effectiveVer, latestVersion: otaVer, notes: manifest.notes,
+          };
+          if (!silent || isFirst) emit("updaterStatus", otaPayload);
+          return otaPayload;
+        }
+      }
+
+      const hasUpdate = Boolean(manifest.downloadUrl) && compareVer(manifest.version, effectiveVer) > 0;
       if (hasUpdate) {
         const isFirst = lastPushedVer !== manifest.version;
         lastPushedVer = manifest.version;
         const payload = {
           state: "available", hasUpdate: true, silentPush: Boolean(silent && isFirst),
-          currentVersion: META.version, latestVersion: manifest.version,
+          currentVersion: effectiveVer, latestVersion: manifest.version,
           notes: manifest.notes, downloadUrl: manifest.downloadUrl, size: manifest.size,
         };
         if (!silent || isFirst) emit("updaterStatus", payload);
         return payload;
       }
-      const ok = { state: "latest", hasUpdate: false, currentVersion: META.version, latestVersion: manifest.version, message: `当前已是最新版本 v${META.version}` };
+      const ok = { state: "latest", hasUpdate: false, currentVersion: effectiveVer, latestVersion: manifest.version, message: `当前已是最新版本 v${effectiveVer}` };
       if (!silent) emit("updaterStatus", ok);
       return ok;
     } catch (e) {
-      const fail = { state: "error", hasUpdate: false, currentVersion: META.version, message: e.message || "检查更新失败" };
+      const fail = { state: "error", hasUpdate: false, currentVersion: effectiveVer, message: e.message || "检查更新失败" };
       if (!silent) emit("updaterStatus", fail);
       return fail;
     }
@@ -1313,9 +1405,13 @@
     },
 
     getUpdaterInfo: async () => {
+      await syncNativeOtaInfo();
       const st = loadStateLocal();
+      const effectiveVer = compareVer(activeWebVer, activeNativeVer) > 0 ? activeWebVer : activeNativeVer;
       return {
-        version: META.version,
+        version: effectiveVer,
+        nativeVersion: activeNativeVer,
+        stagedOtaVersion,
         updateFeedUrl: _isMobileAdminActive() ? (st.updateFeedUrl || META.defaultUpdateFeedUrl || "") : "",
         autoCheckUpdate: st.autoCheckUpdate !== false,
         latestInfo: latestUpdateInfo,
@@ -1339,6 +1435,20 @@
     },
     installUpdateNow: async () => {
       if (latestUpdateInfo?.downloadUrl) window.open(latestUpdateInfo.downloadUrl, "_system");
+      return { ok: true };
+    },
+    otaMarkReady: async () => {
+      if (CapOta && typeof CapOta.markReady === "function") {
+        await CapOta.markReady().catch(() => {});
+      }
+      return { ok: true };
+    },
+    otaApplyNow: async () => {
+      if (CapOta && typeof CapOta.applyNow === "function") {
+        await CapOta.applyNow();
+        return { ok: true };
+      }
+      location.reload();
       return { ok: true };
     },
     onUpdaterStatus: (cb) => listeners.updaterStatus.push(cb),
@@ -1395,7 +1505,11 @@
     // Android 物理返回键智能逐层收起（弹窗 -> 抽屉 -> 全屏舞台 -> 退到后台）
     if (CapApp && typeof CapApp.addListener === "function") {
       CapApp.addListener("backButton", () => {
-        const modals = ["admin-auth-modal", "updater-modal", "import-pl-modal", "replace-src-modal", "prompt-modal", "pick-pl-modal", "vars-modal"];
+        const modals = [
+          "admin-auth-modal", "updater-modal", "import-pl-modal", "replace-src-modal",
+          "prompt-modal", "pick-pl-modal", "vars-modal",
+          "stage-style-popover", "quality-popover", "eq-popover",
+        ];
         for (const id of modals) {
           const el = document.getElementById(id);
           if (el && !el.classList.contains("hidden")) { el.classList.add("hidden"); return; }

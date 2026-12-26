@@ -233,15 +233,15 @@ document.addEventListener("click", (e) => {
     document.getElementById("search-history-pop").classList.add("hidden");
   }
   // 关闭音效、音质、风格浮层
-  if (!e.target.closest("#eq-popover") && !e.target.closest("#eq-toggle-btn")) {
+  if (!e.target.closest("#eq-popover") && !e.target.closest("#eq-toggle-btn") && !e.target.closest("#mb-eq-btn")) {
     document.getElementById("eq-popover").classList.add("hidden");
     document.getElementById("eq-toggle-btn").classList.remove("active");
   }
-  if (!e.target.closest("#quality-popover") && !e.target.closest("#quality-toggle-btn")) {
+  if (!e.target.closest("#quality-popover") && !e.target.closest("#quality-toggle-btn") && !e.target.closest("#mb-quality-btn")) {
     document.getElementById("quality-popover").classList.add("hidden");
     document.getElementById("quality-toggle-btn").classList.remove("active");
   }
-  if (!e.target.closest("#stage-style-popover") && !e.target.closest("#stage-style-toggle-btn")) {
+  if (!e.target.closest("#stage-style-popover") && !e.target.closest("#stage-style-toggle-btn") && !e.target.closest("#mb-stage-style-pill")) {
     document.getElementById("stage-style-popover").classList.add("hidden");
     document.getElementById("stage-style-toggle-btn").classList.remove("active");
   }
@@ -642,8 +642,11 @@ function applyStageStyle(style, persist = true) {
   const valid = ["fluid", "sakura", "rain", "vinyl", "aurora"];
   state.stageStyle = valid.includes(style) ? style : "fluid";
   document.documentElement.setAttribute("data-stage-style", state.stageStyle);
+  const nameText = STAGE_STYLE_LABELS[state.stageStyle] || "流光流体";
   const lbl = document.getElementById("stage-style-label");
-  if (lbl) lbl.textContent = STAGE_STYLE_LABELS[state.stageStyle] || "流光流体";
+  if (lbl) lbl.textContent = nameText;
+  const mbLbl = document.getElementById("mb-stage-style-name");
+  if (mbLbl) mbLbl.textContent = nameText;
   document.querySelectorAll("[data-stage-pick]").forEach((el) => {
     el.classList.toggle("active", el.dataset.stagePick === state.stageStyle);
   });
@@ -1058,6 +1061,10 @@ function setPlayButtonState({ playing, loading }) {
   document.getElementById("loading-spinner").classList.toggle("hidden", !loading);
   document.getElementById("play-btn").classList.toggle("playing", playing && !loading);
   document.getElementById("disc-box").classList.toggle("spinning", playing && !loading);
+  const mbPlay = document.getElementById("mb-play-ico");
+  const mbPause = document.getElementById("mb-pause-ico");
+  if (mbPlay) mbPlay.classList.toggle("hidden", playing);
+  if (mbPause) mbPause.classList.toggle("hidden", !playing);
 }
 
 function syncStageBackdropArt(url) {
@@ -1156,6 +1163,16 @@ async function playQueueIndex(index, resumeTime = 0, isAutoRetry = false, fromAu
   setCoverImg(document.getElementById("bar-cover"), song.artwork);
   setCoverImg(document.getElementById("stage-cover"), song.artwork);
   document.getElementById("bar-fav-btn").classList.toggle("liked", isFavorite(song));
+  const mbFavInit = document.getElementById("mb-fav-btn");
+  if (mbFavInit) mbFavInit.classList.toggle("liked", isFavorite(song));
+  const mbCur0 = document.getElementById("mb-time-cur");
+  const mbTot0 = document.getElementById("mb-time-tot");
+  const mbFill0 = document.getElementById("mb-prog-fill");
+  const mbSld0 = document.getElementById("mb-prog-slider");
+  if (mbCur0) mbCur0.textContent = "00:00";
+  if (mbTot0) mbTot0.textContent = formatTime(song.duration);
+  if (mbFill0) mbFill0.style.width = "0%";
+  if (mbSld0) mbSld0.value = "0";
   setPlayButtonState({ playing: false, loading: true });
   updateMediaSessionMeta(song);
   updatePlayingRowHighlight();
@@ -1317,7 +1334,9 @@ function toggleFavorite(song) {
     showToast(`已喜欢《${song.title}》`);
   }
   window.api.saveState({ favorites: state.favorites });
-  document.getElementById("bar-fav-btn").classList.toggle("liked", isFavorite(state.currentSong));
+  const likedNow = isFavorite(state.currentSong);
+  document.getElementById("bar-fav-btn").classList.toggle("liked", likedNow);
+  document.getElementById("mb-fav-btn")?.classList.toggle("liked", likedNow);
   updateBadges();
   refreshAllTables();
 }
@@ -2751,6 +2770,53 @@ function bindEvents() {
   document.getElementById("open-stage-btn").addEventListener("click", toggleStage);
   document.getElementById("open-stage-text").addEventListener("click", toggleStage);
 
+  // 手机端全屏播放页专属控件绑定（与桌面端 100% 复用核心事件）
+  document.getElementById("mb-stage-close-btn")?.addEventListener("click", () => setStageOpen(false));
+  document.getElementById("mb-stage-theme-btn")?.addEventListener("click", () => {
+    applyTheme(state.theme === "dark" ? "light" : "dark");
+  });
+  document.getElementById("mb-stage-style-pill")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    closeAllBarPopovers(stageStylePopover);
+    stageStylePopover.classList.toggle("hidden");
+  });
+  document.getElementById("mb-play-btn")?.addEventListener("click", () => document.getElementById("play-btn").click());
+  document.getElementById("mb-prev-btn")?.addEventListener("click", playPrev);
+  document.getElementById("mb-next-btn")?.addEventListener("click", () => playNext(false));
+  document.getElementById("mb-mode-btn")?.addEventListener("click", () => document.getElementById("mode-btn").click());
+  document.getElementById("mb-queue-btn")?.addEventListener("click", () => setQueueDrawerOpen(drawer.classList.contains("hidden")));
+  document.getElementById("mb-fav-btn")?.addEventListener("click", () => {
+    toggleFavorite(state.currentSong);
+    document.getElementById("mb-fav-btn")?.classList.toggle("liked", isFavorite(state.currentSong));
+  });
+  document.getElementById("mb-comment-btn")?.addEventListener("click", () => openCommentsForSong(state.currentSong));
+  document.getElementById("mb-quality-btn")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    closeAllBarPopovers(qualityPopover);
+    qualityPopover.classList.toggle("hidden");
+  });
+  document.getElementById("mb-eq-btn")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    closeAllBarPopovers(eqPopover);
+    eqPopover.classList.toggle("hidden");
+  });
+  const mbSlider = document.getElementById("mb-prog-slider");
+  const mbFill = document.getElementById("mb-prog-fill");
+  const mbCur = document.getElementById("mb-time-cur");
+  if (mbSlider) {
+    mbSlider.addEventListener("input", () => {
+      if (!audio.duration) return;
+      isSeeking = true;
+      const pct = Number(mbSlider.value) / 10;
+      if (mbFill) mbFill.style.width = `${pct}%`;
+      if (mbCur) mbCur.textContent = formatTime((pct / 100) * audio.duration);
+    });
+    mbSlider.addEventListener("change", () => {
+      if (audio.duration) audio.currentTime = (Number(mbSlider.value) / 1000) * audio.duration;
+      isSeeking = false;
+    });
+  }
+
   // 底栏「词」与「任务栏歌词」按钮：左键开关，右键一键解除锁定
   const desktopLyricBtn = document.getElementById("desktop-lyric-btn");
   desktopLyricBtn.title = "桌面悬浮歌词（左键开关 · 右键解锁位置）";
@@ -2831,6 +2897,14 @@ function bindEvents() {
       thumb.style.left = `${pct}%`;
       document.getElementById("time-cur").textContent = formatTime(audio.currentTime);
       document.getElementById("time-tot").textContent = formatTime(audio.duration);
+      const mbSld = document.getElementById("mb-prog-slider");
+      const mbFl = document.getElementById("mb-prog-fill");
+      const mbCt = document.getElementById("mb-time-cur");
+      const mbTt = document.getElementById("mb-time-tot");
+      if (mbSld) mbSld.value = String(Math.round(ratio * 1000));
+      if (mbFl) mbFl.style.width = `${pct}%`;
+      if (mbCt) mbCt.textContent = formatTime(audio.currentTime);
+      if (mbTt) mbTt.textContent = formatTime(audio.duration);
 
       // 每 5 秒静默记住播放进度（防抖写盘，不卡顿）
       const sec = Math.floor(audio.currentTime);
@@ -3526,13 +3600,13 @@ function bindEvents() {
   const upbTitle = document.getElementById("upb-title");
   const upbSub = document.getElementById("upb-sub");
 
-  let updaterPhase = "idle"; // idle | available | downloading | downloaded
+  let updaterPhase = "idle"; // idle | available | downloading | downloaded | ota-ready
 
   const applyUpdaterStatus = (data) => {
     if (!data) return;
     if (data.currentVersion) {
       updaterCurVer.textContent = `v${data.currentVersion}`;
-      if (updaterPhase !== "available" && updaterPhase !== "downloaded") {
+      if (updaterPhase !== "available" && updaterPhase !== "downloaded" && updaterPhase !== "ota-ready") {
         updaterVerBadge.textContent = `v${data.currentVersion}`;
       }
     }
@@ -3555,12 +3629,34 @@ function bindEvents() {
       updaterActionBtn.classList.add("hidden");
       updaterCheckBtn.disabled = false;
       pushBanner.classList.add("hidden");
+    } else if (data.state === "ota-ready") {
+      updaterPhase = "ota-ready";
+      updaterNavBtn.classList.add("has-update");
+      updaterVerBadge.textContent = `热更 v${data.latestVersion}`;
+      updaterBadge.textContent = "热更就绪";
+      updaterStatusText.textContent = `新版本 v${data.latestVersion} 已在后台静默同步完成（免下载安装包），点击即可 1 秒内生效`;
+      if (data.notes) {
+        updaterNotesBox.textContent = data.notes;
+        updaterNotesBox.classList.remove("hidden");
+      }
+      updaterProgWrap.classList.add("hidden");
+      updaterProgText.classList.add("hidden");
+      updaterActionBtn.textContent = "立即生效（免重装）";
+      updaterActionBtn.disabled = false;
+      updaterActionBtn.classList.remove("hidden");
+      updaterCheckBtn.disabled = false;
+      if (data.silentPush) {
+        upbTitle.textContent = `v${data.latestVersion} 热更新已就绪`;
+        upbSub.textContent = "已在后台静默同步完成（免下载安装包）";
+        document.getElementById("upb-now-btn").textContent = "立即生效";
+        pushBanner.classList.remove("hidden");
+      }
     } else if (data.state === "available") {
       updaterPhase = "available";
       updaterNavBtn.classList.add("has-update");
       updaterVerBadge.textContent = `NEW v${data.latestVersion}`;
       updaterBadge.textContent = `发现 v${data.latestVersion}`;
-      updaterStatusText.textContent = `发现新版本 v${data.latestVersion}，覆盖安装将自动保留你的全部音乐源与歌单`;
+      updaterStatusText.textContent = `发现底层大版本 v${data.latestVersion}，覆盖安装将自动保留你的全部音乐源与歌单`;
       if (data.notes) {
         updaterNotesBox.textContent = data.notes;
         updaterNotesBox.classList.remove("hidden");
@@ -3572,6 +3668,7 @@ function bindEvents() {
       if (data.silentPush) {
         upbTitle.textContent = `发现新版本 v${data.latestVersion}`;
         upbSub.textContent = (data.notes || "点击立即下载并升级").split(/\r?\n/)[0].slice(0, 42);
+        document.getElementById("upb-now-btn").textContent = "立即更新";
         pushBanner.classList.remove("hidden");
       }
     } else if (data.state === "downloading") {
@@ -3618,7 +3715,14 @@ function bindEvents() {
         mEl.textContent = `云端加密托管引擎：${mInfo.ready ? `已就绪 (${mInfo.count} 条线路 · ${mInfo.sourcesVersion})` : "未就绪"}`;
       }
     }
-    if (info.downloadedInstallerPath) {
+    if (info.stagedOtaVersion) {
+      applyUpdaterStatus({
+        state: "ota-ready",
+        currentVersion: info.version,
+        latestVersion: info.stagedOtaVersion,
+        notes: info.latestInfo?.notes || "",
+      });
+    } else if (info.downloadedInstallerPath) {
       applyUpdaterStatus({ state: "downloaded", currentVersion: info.version, latestVersion: info.latestInfo?.version || "" });
     }
     updaterModal.classList.remove("hidden");
@@ -3634,8 +3738,16 @@ function bindEvents() {
   }
   document.getElementById("updater-close").addEventListener("click", () => updaterModal.classList.add("hidden"));
   document.getElementById("upb-later-btn").addEventListener("click", () => pushBanner.classList.add("hidden"));
-  document.getElementById("upb-now-btn").addEventListener("click", () => {
+  document.getElementById("upb-now-btn").addEventListener("click", async () => {
     pushBanner.classList.add("hidden");
+    if (updaterPhase === "ota-ready") {
+      try {
+        await window.api.otaApplyNow();
+      } catch (err) {
+        showToast(`应用热更新失败：${cleanError(err)}`);
+      }
+      return;
+    }
     openUpdaterModal();
   });
   document.getElementById("updater-save-btn").addEventListener("click", async () => {
@@ -3668,6 +3780,14 @@ function bindEvents() {
     await window.api.checkForUpdates(feed);
   });
   updaterActionBtn.addEventListener("click", async () => {
+    if (updaterPhase === "ota-ready") {
+      try {
+        await window.api.otaApplyNow();
+      } catch (err) {
+        showToast(`应用热更新失败：${cleanError(err)}`);
+      }
+      return;
+    }
     if (updaterPhase === "downloaded") {
       try {
         await window.api.installUpdateNow();
@@ -3765,6 +3885,9 @@ async function bootstrap() {
   await refreshPluginsAndSources();
   loadDailyRecommend(0);
   refreshAllTables(true);
+
+  // 上报启动健康信号（确认应用内 OTA 热更新加载无白屏崩溃，锁定为已验证状态）
+  window.api.otaMarkReady?.().catch(() => {});
 
   window.api
     .getUpdaterInfo()

@@ -1443,14 +1443,23 @@ html[data-theme="light"] .play-main-btn.playing {
 }
 .stage-bg-layer {
   position: absolute;
-  inset: -26%;
+  width: 170vmax;
+  height: 170vmax;
+  left: 50%;
+  top: 50%;
+  margin-left: -85vmax;
+  margin-top: -85vmax;
   background-size: cover;
   background-position: center;
   opacity: 0;
   filter: blur(76px) saturate(1.55);
-  transform: scale(1.18);
+  transform: scale(1.1);
   transition: opacity 0.6s ease, background-image 0.6s ease;
   will-change: transform;
+}
+.mb-stage-topbar,
+.mb-stage-controls {
+  display: none;
 }
 .stage-ambient-canvas {
   position: absolute;

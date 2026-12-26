@@ -72,12 +72,13 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
         run: npm run build:hardened
-      - name: 上传 Windows 安装包产物
+      - name: 上传 Windows 安装包与桌面端热更包
         uses: actions/upload-artifact@v4
         with:
           name: windows-installer
           path: |
             dist/Sakura-Setup-*.exe
+            dist/ota-desktop.json
             dist/update.json
 
   build-android:
@@ -145,11 +146,13 @@ jobs:
             --ks-pass "pass:$KS_PASS" --key-pass "pass:$KS_PASS" \
             --out "$SIGNED_APK" "$ALIGNED_APK"
           "$BUILD_TOOLS/apksigner" verify "$SIGNED_APK"
-      - name: 上传 Android APK 产物
+      - name: 上传 Android APK 与移动端热更包
         uses: actions/upload-artifact@v4
         with:
           name: android-apk
-          path: mobile/android/Sakura-*.apk
+          path: |
+            mobile/android/Sakura-${{ needs.meta.outputs.version }}.apk
+            mobile/ota-dist/ota-mobile.json
 
   publish-release:
     needs: [meta, build-windows, build-android]
@@ -159,10 +162,12 @@ jobs:
         with:
           path: release-assets
           merge-multiple: true
-      - name: 合并生成双端统一 update.json 清单
+      - name: 合并生成双端统一 update.json 清单（含双端应用内秒级 OTA 热更新）
         env:
           BUILD_VER: ${{ needs.meta.outputs.version }}
           RELEASE_NOTES: ${{ needs.meta.outputs.notes }}
+          REPO_SLUG: ${{ github.repository }}
+          TAG_NAME: ${{ needs.meta.outputs.tag }}
         run: |
           node -e '
             const fs = require("fs");
@@ -170,21 +175,34 @@ jobs:
             const ver = process.env.BUILD_VER;
             const notes = process.env.RELEASE_NOTES || `Sakura v${ver}`;
             const dir = "release-assets";
+            const base = `https://github.com/${process.env.REPO_SLUG}/releases/download/${process.env.TAG_NAME}`;
             const exeName = `Sakura-Setup-${ver}.exe`;
             const apkName = `Sakura-${ver}.apk`;
+            const otaDesk = "ota-desktop.json";
+            const otaMob = "ota-mobile.json";
             const sha = (f) => crypto.createHash("sha256").update(fs.readFileSync(`${dir}/${f}`)).digest("hex");
             const sz = (f) => fs.statSync(`${dir}/${f}`).size;
             const manifest = {
               version: ver,
               pubDate: new Date().toISOString(),
               file: exeName,
-              downloadUrl: exeName,
+              downloadUrl: `${base}/${exeName}`,
               size: sz(exeName),
               sha256: sha(exeName),
               androidFile: apkName,
-              androidDownloadUrl: apkName,
+              androidDownloadUrl: `${base}/${apkName}`,
               androidSize: sz(apkName),
               androidSha256: sha(apkName),
+              ota: {
+                webVersion: ver,
+                minNativeVersion: "1.0.3",
+                desktop: fs.existsSync(`${dir}/${otaDesk}`)
+                  ? { url: `${base}/${otaDesk}`, sha256: sha(otaDesk), size: sz(otaDesk) }
+                  : null,
+                mobile: fs.existsSync(`${dir}/${otaMob}`)
+                  ? { url: `${base}/${otaMob}`, sha256: sha(otaMob), size: sz(otaMob) }
+                  : null
+              },
               force: false,
               sourcesVersion: `${ver}-core`,
               sources: [],
@@ -203,8 +221,10 @@ jobs:
             ### 下载安装
             - **Windows 电脑安装包**：下载 `Sakura-Setup-${{ needs.meta.outputs.version }}.exe` 双击安装
             - **Android 手机安装包**：下载 `Sakura-${{ needs.meta.outputs.version }}.apk` 直接安装
-            - 已安装用户会自动收到实时更新推送，无需手动重下！
+            - **应用内免重装秒级热更新**：v1.0.3 及以上版本已内置双端 OTA 引擎，后续更新自动静默推送至软件内部，无需重新下载安装包！
           files: |
             release-assets/Sakura-Setup-*.exe
             release-assets/Sakura-*.apk
+            release-assets/ota-desktop.json
+            release-assets/ota-mobile.json
             release-assets/update.json

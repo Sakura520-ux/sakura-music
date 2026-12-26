@@ -3,6 +3,7 @@ dist/
 .src-backup-tmp/
 mobile/node_modules/
 mobile/www/
+mobile/ota-dist/
 mobile/android/
 private-sources/
 *.log
