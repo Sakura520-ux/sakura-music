@@ -1,0 +1,67 @@
+{
+  "name": "sakura-music-player",
+  "version": "1.0.0",
+  "author": "Sakura",
+  "description": "Sakura — 高端极简黑白桌面音乐播放器（支持 LX Music / MusicFree 音乐源脚本）",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "build": "electron-builder --win nsis && node scripts/gen-update-manifest.js",
+    "build:portable": "electron-builder --win portable"
+  },
+  "dependencies": {
+    "axios": "^1.7.9",
+    "big-integer": "^1.6.52",
+    "cheerio": "^1.0.0",
+    "crypto-js": "^4.2.0",
+    "dayjs": "^1.11.13",
+    "he": "^1.2.0",
+    "qs": "^6.13.1"
+  },
+  "devDependencies": {
+    "electron": "^33.2.1",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.sakura.musicplayer",
+    "productName": "Sakura",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "src/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "win": {
+      "signAndEditExecutable": false,
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowElevation": true,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Sakura",
+      "installerIcon": "assets/icon.ico",
+      "uninstallerIcon": "assets/icon.ico",
+      "installerHeaderIcon": "assets/icon.ico",
+      "deleteAppDataOnUninstall": false,
+      "runAfterFinish": true,
+      "language": "2052",
+      "artifactName": "Sakura-Setup-${version}.exe"
+    },
+    "portable": {
+      "artifactName": "Sakura.exe"
+    }
+  }
+}

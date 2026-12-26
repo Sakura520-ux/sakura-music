@@ -1,0 +1,238 @@
+/* Sakura 手机端专属极简黑白响应式适配（Android / 触屏） */
+html.is-mobile,
+html.is-mobile body {
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* 主网格改为单列：主内容 + 迷你播控条 + 底部导航栏 */
+html.is-mobile .app {
+  grid-template-columns: 1fr;
+  grid-template-rows: 1fr 64px calc(54px + env(safe-area-inset-bottom, 0px));
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+/* 左侧边栏变为可滑出式抽屉 */
+html.is-mobile .sidebar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: 268px;
+  max-width: 82vw;
+  z-index: 65;
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  transform: translateX(-105%);
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  box-shadow: 12px 0 36px rgba(0, 0, 0, 0.45);
+}
+html.is-mobile .app.mb-sidebar-open .sidebar {
+  transform: translateX(0);
+}
+html.is-mobile .mobile-drawer-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(0, 0, 0, 0.52);
+  animation: fadeIn 0.18s ease;
+}
+
+/* 顶栏隐藏桌面窗口按钮、引流长文字简化，搜索框占满 */
+html.is-mobile .workspace {
+  grid-column: 1;
+  grid-row: 1;
+}
+html.is-mobile .win-controls,
+html.is-mobile .qq-group-pill,
+html.is-mobile #desktop-lyric-btn,
+html.is-mobile #taskbar-lyric-btn,
+html.is-mobile .vol-group {
+  display: none !important;
+}
+html.is-mobile .topbar {
+  height: 54px;
+  padding: 0 12px;
+  gap: 8px;
+  -webkit-app-region: no-drag;
+}
+html.is-mobile .search-cluster {
+  max-width: none;
+}
+html.is-mobile .search-shell {
+  height: 36px;
+}
+html.is-mobile .topbar-actions #theme-label {
+  display: none;
+}
+html.is-mobile .topbar-actions .pill-btn {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+}
+
+/* 主内容与歌曲列表适配小屏 */
+html.is-mobile .content {
+  padding: 14px 12px 18px;
+}
+html.is-mobile .page-header {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+html.is-mobile .page-header h1 {
+  font-size: 20px;
+}
+html.is-mobile .page-actions {
+  width: 100%;
+  flex-wrap: wrap;
+}
+html.is-mobile .filter-input {
+  width: 100%;
+}
+html.is-mobile .recognize-grid {
+  grid-template-columns: 1fr;
+}
+html.is-mobile .track-table-head {
+  display: none;
+}
+html.is-mobile .track-row {
+  grid-template-columns: 24px 1fr auto;
+  gap: 8px;
+  padding: 8px 6px;
+}
+html.is-mobile .track-album,
+html.is-mobile .track-source,
+html.is-mobile .track-dur {
+  display: none;
+}
+html.is-mobile .track-ops {
+  opacity: 1;
+}
+
+/* 迷你底部播控条 */
+html.is-mobile .player-bar {
+  grid-column: 1;
+  grid-row: 2;
+}
+html.is-mobile .bar-inner {
+  padding: 0 10px;
+  gap: 8px;
+}
+html.is-mobile .bar-left {
+  flex: 1;
+  min-width: 0;
+  width: auto;
+}
+html.is-mobile .bar-left #bar-fav-btn,
+html.is-mobile .bar-left #bar-dl-btn,
+html.is-mobile .bar-center #mode-btn,
+html.is-mobile .bar-center #prev-btn,
+html.is-mobile .bar-center .time-readout,
+html.is-mobile .bar-right #quality-toggle-btn,
+html.is-mobile .bar-right #eq-toggle-btn {
+  display: none !important;
+}
+html.is-mobile .bar-center {
+  flex: 0 0 auto;
+}
+html.is-mobile .bar-right {
+  flex: 0 0 auto;
+  width: auto;
+  gap: 4px;
+}
+html.is-mobile .play-main-btn {
+  width: 36px;
+  height: 36px;
+}
+
+/* 底部 5 Tab 导航栏 */
+.mobile-bottom-nav {
+  display: none;
+}
+html.is-mobile .mobile-bottom-nav {
+  grid-column: 1;
+  grid-row: 3;
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  align-items: center;
+  background: var(--bg-sidebar);
+  border-top: 1px solid var(--border);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  z-index: 25;
+}
+html.is-mobile .mb-nav-btn {
+  height: 100%;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+html.is-mobile .mb-nav-btn.active {
+  color: var(--text);
+  font-weight: 700;
+}
+
+/* 全屏播放舞台手机端竖屏重排 */
+html.is-mobile .stage-overlay {
+  top: env(safe-area-inset-top, 0px);
+  bottom: calc(64px + 54px + env(safe-area-inset-bottom, 0px));
+}
+html.is-mobile .stage-main {
+  flex-direction: column;
+  padding: 16px 18px 8px;
+  gap: 14px;
+}
+html.is-mobile .disc-box {
+  width: 210px;
+  height: 210px;
+}
+html.is-mobile #stage-wave {
+  width: 260px;
+  height: 54px;
+}
+html.is-mobile .stage-right {
+  width: 100%;
+  text-align: center;
+}
+html.is-mobile #stage-title {
+  font-size: 20px;
+}
+html.is-mobile .stage-bottom-bar {
+  padding: 8px 10px;
+}
+html.is-mobile .stage-tabs {
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+
+/* 评论区 & 队列抽屉手机端全宽弹出 */
+html.is-mobile .comments-drawer,
+html.is-mobile .queue-drawer {
+  top: env(safe-area-inset-top, 0px);
+  left: 0;
+  right: 0;
+  bottom: calc(64px + 54px + env(safe-area-inset-bottom, 0px));
+  width: 100%;
+  border-left: none;
+}
+
+/* 弹窗适配手机窄屏 */
+html.is-mobile .modal-box {
+  width: calc(100vw - 28px) !important;
+  max-width: 440px;
+  max-height: 82vh;
+  overflow-y: auto;
+}
+html.is-mobile .update-push-banner {
+  left: 12px;
+  right: 12px;
+  top: calc(12px + env(safe-area-inset-top, 0px));
+}

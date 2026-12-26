@@ -1,0 +1,693 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark" data-stage-style="modern">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sakura</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="app" class="app">
+    <!-- 左侧极简导航栏 -->
+    <aside class="sidebar">
+      <div class="sidebar-brand">
+        <div id="brand-logo-trigger" class="brand-mark" title="Sakura 高解析音乐" aria-hidden="true">
+          <span></span><span></span><span></span><span></span><span></span>
+        </div>
+        <div class="brand-text">
+          <span class="brand-name">Sakura</span>
+          <span class="brand-sub">高解析音乐</span>
+        </div>
+      </div>
+
+      <div class="sidebar-scroll">
+        <div class="nav-group">
+          <div class="nav-group-label">在线探索</div>
+          <button class="nav-item glass-btn active" data-view="daily">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="4" width="18" height="18" rx="3"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+            <span>每日推荐</span>
+          </button>
+          <button class="nav-item glass-btn" data-view="discover">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
+            <span>发现与榜单</span>
+          </button>
+          <button class="nav-item glass-btn" data-view="recognize">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+            <span>音乐识别</span>
+          </button>
+        </div>
+
+        <div class="nav-group">
+          <div class="nav-group-label">我的音乐库</div>
+          <button class="nav-item glass-btn" data-view="favorites">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>
+            <span>我喜欢的音乐</span>
+            <span class="nav-badge" id="fav-count">0</span>
+          </button>
+          <button class="nav-item glass-btn" data-view="recent">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+            <span>最近播放</span>
+            <span class="nav-badge" id="recent-count">0</span>
+          </button>
+          <button class="nav-item glass-btn" data-view="downloads">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            <span>下载管理</span>
+            <span class="nav-badge" id="download-count">0</span>
+          </button>
+          <button class="nav-item glass-btn" data-view="local">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+            <span>本地音乐</span>
+            <span class="nav-badge" id="local-count">0</span>
+          </button>
+          <button id="import-playlist-nav-btn" class="nav-item glass-btn">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+            <span>导入歌单</span>
+          </button>
+        </div>
+
+        <div class="nav-group">
+          <div class="nav-group-head">
+            <span class="nav-group-label">自建歌单</span>
+            <button id="create-playlist-btn" class="mini-plus-btn glass-btn" title="新建歌单">＋</button>
+          </div>
+          <div id="playlist-nav-list" class="playlist-nav-list"></div>
+        </div>
+
+        <div class="nav-group">
+          <div class="nav-group-label">更多</div>
+          <button id="nav-sources-btn" class="nav-item glass-btn hidden" data-view="sources">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+            <span>音乐源管理</span>
+            <span class="nav-badge" id="plugin-count">0</span>
+          </button>
+          <button id="updater-nav-btn" class="nav-item glass-btn" title="检查并管理软件实时更新">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+            <span id="updater-nav-label">检查更新</span>
+            <span class="nav-badge" id="updater-ver-badge">v1.0.0</span>
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- 右侧主工作区 -->
+    <div class="workspace">
+      <!-- 顶部精简标题栏与搜索 -->
+      <header class="topbar">
+        <div class="search-cluster">
+          <div class="search-shell">
+            <svg class="search-ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input id="search-input" type="text" placeholder="搜索歌曲、歌手或专辑..." autocomplete="off" />
+            <button id="search-clear-btn" class="search-clear hidden" title="清空">✕</button>
+            <button id="search-btn" class="glass-btn solid-btn search-submit">搜索</button>
+          </div>
+          <!-- 搜索历史下拉 -->
+          <div id="search-history-pop" class="search-history-pop hidden">
+            <div class="history-head">
+              <span>搜索历史</span>
+              <button id="clear-history-btn" class="text-btn">清空</button>
+            </div>
+            <div id="search-history-chips" class="history-chips"></div>
+          </div>
+        </div>
+
+        <button id="qq-group-btn" class="glass-btn pill-btn qq-group-pill" title="点击复制 QQ 群号加入交流">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+          <span>QQ群：554849242（纯公益）</span>
+        </button>
+
+        <div class="topbar-actions">
+          <button id="theme-toggle-btn" class="glass-btn pill-btn" title="切换白天 / 黑夜模式">
+            <svg id="icon-moon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+            <svg id="icon-sun" class="hidden" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
+            <span id="theme-label">黑夜</span>
+          </button>
+
+          <div class="win-controls">
+            <button id="win-min" class="win-btn" title="最小化">─</button>
+            <button id="win-max" class="win-btn" title="最大化">□</button>
+            <button id="win-close" class="win-btn win-close" title="关闭">✕</button>
+          </div>
+        </div>
+      </header>
+
+      <!-- 主滚动内容区 -->
+      <main class="content">
+        <!-- 0. 每日推荐 -->
+        <section id="view-daily" class="view active">
+          <div class="daily-hero">
+            <div class="daily-calendar">
+              <span id="daily-weekday" class="daily-weekday">星期五</span>
+              <strong id="daily-day" class="daily-day">11</strong>
+            </div>
+            <div class="daily-hero-info">
+              <h1>每日歌曲推荐</h1>
+              <p id="daily-sub" class="page-desc">结合你常听的歌手与今日热门精选生成，每天早上更新</p>
+              <div class="daily-hero-ops">
+                <button id="daily-play-all" class="glass-btn solid-btn">播放全部</button>
+                <button id="daily-refresh-btn" class="glass-btn">换一批</button>
+              </div>
+            </div>
+          </div>
+          <div id="daily-table"></div>
+        </section>
+
+        <!-- 1. 发现与榜单 -->
+        <section id="view-discover" class="view">
+          <div class="page-header">
+            <div>
+              <h1>发现与榜单</h1>
+              <p class="page-desc">基于你导入的音乐源直接播放与下载</p>
+            </div>
+            <div class="page-actions">
+              <button id="discover-play-all" class="glass-btn solid-btn">播放全部</button>
+            </div>
+          </div>
+          <div id="chart-tabs" class="segment-tabs"></div>
+          <div id="discover-table"></div>
+        </section>
+
+        <!-- 1.5 音乐识别（听歌识曲 + 歌词片段精准找歌） -->
+        <section id="view-recognize" class="view">
+          <div class="page-header">
+            <div>
+              <h1>音乐识别</h1>
+              <p class="page-desc">通过麦克风听歌识曲，或输入记得的任意半句歌词秒找原曲</p>
+            </div>
+          </div>
+
+          <div class="recognize-grid">
+            <!-- 左：麦克风声波雷达识曲 -->
+            <div class="rec-card">
+              <div class="rec-radar-wrap" id="rec-radar-wrap">
+                <span class="rec-ring r1"></span>
+                <span class="rec-ring r2"></span>
+                <button id="rec-mic-btn" class="glass-btn rec-mic-btn" title="点击开始听歌识曲">
+                  <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+                </button>
+              </div>
+              <div id="rec-mic-status" class="rec-status">点击麦克风，录制 6 秒环境音乐自动识曲</div>
+              <div class="rec-token-row">
+                <input id="rec-audd-token" class="mono-input" type="password" placeholder="AudD Token（可选，留空使用免费试用额度）" />
+                <button id="rec-save-token" class="glass-btn">保存</button>
+              </div>
+            </div>
+
+            <!-- 右：歌词片段全文精准识曲 -->
+            <div class="rec-card">
+              <div class="rec-card-title">歌词片段识曲</div>
+              <p class="page-desc" style="margin-bottom:14px;">只记得脑海里的半句歌词？输入即可全文检索精准定位原曲</p>
+              <div class="rec-lyric-bar">
+                <input id="rec-lyric-input" class="mono-input" type="text" placeholder="例如：回头看踏过的雪 慢慢融化成草原..." />
+                <button id="rec-lyric-btn" class="glass-btn solid-btn">识别原曲</button>
+              </div>
+              <div class="rec-tips">
+                <span>提示：支持任意连续歌词片段，识别结果可直接试听、收藏或下载</span>
+              </div>
+            </div>
+          </div>
+
+          <div id="rec-result-head" class="rec-result-head hidden">
+            <h3 id="rec-result-title">识别结果</h3>
+            <button id="rec-play-all" class="glass-btn">播放全部</button>
+          </div>
+          <div id="recognize-table"></div>
+        </section>
+
+        <!-- 2. 独立搜索结果界面（仅搜索时进入，不占侧栏菜单） -->
+        <section id="view-search" class="view">
+          <div class="page-header">
+            <div class="search-head-left">
+              <button id="search-back-btn" class="glass-btn round-btn" title="返回上一页">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+              </button>
+              <div>
+                <h1 id="search-title">搜索结果</h1>
+                <p class="page-desc" id="search-sub">在顶部输入关键词并回车搜索</p>
+              </div>
+            </div>
+            <div class="page-actions">
+              <button id="search-play-all" class="glass-btn">播放全部</button>
+              <button id="search-load-more" class="glass-btn hidden">加载下一页</button>
+            </div>
+          </div>
+          <div id="search-source-tabs" class="segment-tabs"></div>
+          <div id="search-table"></div>
+        </section>
+
+        <!-- 3. 我喜欢的音乐 -->
+        <section id="view-favorites" class="view">
+          <div class="page-header">
+            <div>
+              <h1>我喜欢的音乐</h1>
+              <p class="page-desc" id="fav-desc">共 0 首收藏曲目</p>
+            </div>
+            <div class="page-actions">
+              <input id="filter-fav-input" class="filter-input" type="text" placeholder="筛选收藏歌曲..." />
+              <button id="fav-play-all" class="glass-btn solid-btn">播放全部</button>
+            </div>
+          </div>
+          <div id="favorites-table"></div>
+        </section>
+
+        <!-- 4. 最近播放 -->
+        <section id="view-recent" class="view">
+          <div class="page-header">
+            <div>
+              <h1>最近播放</h1>
+              <p class="page-desc">记录最近聆听的曲目</p>
+            </div>
+            <div class="page-actions">
+              <button id="recent-play-all" class="glass-btn solid-btn">播放全部</button>
+              <button id="recent-clear-btn" class="glass-btn">清空记录</button>
+            </div>
+          </div>
+          <div id="recent-table"></div>
+        </section>
+
+        <!-- 5. 下载管理 -->
+        <section id="view-downloads" class="view">
+          <div class="page-header">
+            <div>
+              <h1>下载管理</h1>
+              <p class="page-desc" id="download-dir-label">保存位置：—</p>
+            </div>
+            <div class="page-actions">
+              <input id="filter-dl-input" class="filter-input" type="text" placeholder="筛选已下载..." />
+              <button id="choose-dl-dir-btn" class="glass-btn">更改保存位置</button>
+              <button id="open-dl-dir-btn" class="glass-btn">打开文件夹</button>
+              <button id="dl-play-all" class="glass-btn solid-btn">播放已下载</button>
+            </div>
+          </div>
+          <div id="active-downloads-wrap" class="active-dl-list"></div>
+          <div id="downloads-table"></div>
+        </section>
+
+        <!-- 6. 本地音乐 -->
+        <section id="view-local" class="view">
+          <div class="page-header">
+            <div>
+              <h1>本地音乐</h1>
+              <p class="page-desc">直接导入并播放电脑硬盘中的 MP3 / FLAC / WAV / M4A 文件</p>
+            </div>
+            <div class="page-actions">
+              <input id="filter-local-input" class="filter-input" type="text" placeholder="筛选本地音乐..." />
+              <button id="import-local-files-btn" class="glass-btn">添加音频文件</button>
+              <button id="import-local-folder-btn" class="glass-btn">扫描文件夹</button>
+              <button id="local-play-all" class="glass-btn solid-btn">播放全部</button>
+            </div>
+          </div>
+          <div id="local-table"></div>
+        </section>
+
+        <!-- 7. 自定义歌单详情 -->
+        <section id="view-playlist" class="view">
+          <div class="page-header">
+            <div>
+              <h1 id="pl-detail-title">歌单</h1>
+              <p class="page-desc" id="pl-detail-desc">共 0 首歌曲</p>
+            </div>
+            <div class="page-actions">
+              <input id="filter-pl-input" class="filter-input" type="text" placeholder="搜索歌单内歌曲..." />
+              <button id="pl-play-all" class="glass-btn solid-btn">播放全部</button>
+              <button id="pl-replace-source-btn" class="glass-btn">一键刷新音源</button>
+              <button id="pl-rename-btn" class="glass-btn">重命名</button>
+              <button id="pl-delete-btn" class="glass-btn danger-btn">删除歌单</button>
+            </div>
+          </div>
+          <div id="playlist-table"></div>
+        </section>
+
+        <!-- 8. 音乐源管理 -->
+        <section id="view-sources" class="view">
+          <div class="page-header">
+            <div>
+              <h1>音乐源管理</h1>
+              <p class="page-desc">仅运行你自己添加的脚本，原生兼容 LX 洛雪音源 (.js) 与 MusicFree 插件 (.js / .json 订阅)</p>
+            </div>
+            <div class="page-actions">
+              <button id="import-plugin-file-btn" class="glass-btn solid-btn">本地导入脚本</button>
+            </div>
+          </div>
+          <div class="url-import-box">
+            <input id="plugin-url-input" class="mono-input" type="text" placeholder="粘贴你的音乐源直链 (.js) 或订阅链接 (.json)..." />
+            <button id="import-plugin-url-btn" class="glass-btn solid-btn">网络导入</button>
+          </div>
+          <div id="plugin-grid" class="plugin-grid"></div>
+        </section>
+      </main>
+    </div>
+
+    <!-- 右侧滑出式播放队列抽屉 -->
+    <aside id="queue-drawer" class="queue-drawer hidden">
+      <div class="drawer-head">
+        <div>
+          <h3>播放队列</h3>
+          <span id="drawer-queue-sub" class="sub-muted">共 0 首</span>
+        </div>
+        <div class="drawer-ops">
+          <button id="drawer-clear-btn" class="text-btn">清空</button>
+          <button id="drawer-close-btn" class="win-btn">✕</button>
+        </div>
+      </div>
+      <div id="drawer-queue-list" class="drawer-list"></div>
+    </aside>
+
+    <!-- 右侧滑出式歌曲评论区抽屉 -->
+    <aside id="comments-drawer" class="comments-drawer hidden">
+      <div class="drawer-head">
+        <div style="min-width:0;flex:1;">
+          <h3 id="comments-title" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">歌曲评论</h3>
+          <span id="comments-sub" class="sub-muted">点击歌曲查看精彩热评</span>
+        </div>
+        <div class="drawer-ops">
+          <button id="comments-refresh-btn" class="text-btn" title="刷新评论">刷新</button>
+          <button id="comments-close-btn" class="win-btn">✕</button>
+        </div>
+      </div>
+      <div class="comments-tabs">
+        <button id="cmt-tab-hot" class="glass-btn cmt-tab active">精彩热评</button>
+        <button id="cmt-tab-new" class="glass-btn cmt-tab">最新评论</button>
+      </div>
+      <div id="comments-list" class="comments-list">
+        <div class="empty-box" style="padding:48px 16px;">播放任意歌曲即可浏览与发表评论</div>
+      </div>
+      <div class="comments-composer">
+        <input id="comment-input" class="mono-input" type="text" maxlength="200" placeholder="写下你听这首歌时的心情..." />
+        <button id="comment-send-btn" class="glass-btn solid-btn" style="height:34px;padding:0 14px;font-size:12.5px;">发送</button>
+      </div>
+    </aside>
+
+    <!-- 底部精工播控栏 -->
+    <footer class="player-bar">
+      <!-- 顶部细长悬停变粗进度条 -->
+      <div class="bar-progress-track">
+        <div id="bar-progress-fill" class="bar-progress-fill"></div>
+        <div id="bar-progress-thumb" class="bar-progress-thumb"></div>
+        <input id="progress-slider" type="range" min="0" max="1000" value="0" />
+      </div>
+
+      <div class="bar-inner">
+        <div class="bar-left">
+          <div id="open-stage-btn" class="bar-cover-box" title="展开 / 收起全屏播放页">
+            <img id="bar-cover" src="" alt="" />
+            <span class="cover-fallback">♪</span>
+            <span class="cover-hover-cue" aria-hidden="true">⌃</span>
+          </div>
+          <div class="bar-meta" id="open-stage-text">
+            <div id="bar-title" class="bar-title">未播放音乐</div>
+            <div id="bar-artist" class="bar-artist">点击歌曲开始聆听</div>
+          </div>
+          <button id="bar-fav-btn" class="glass-btn round-btn" title="收藏歌曲">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>
+          </button>
+          <button id="bar-dl-btn" class="glass-btn round-btn" title="下载当前音频">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          </button>
+        </div>
+
+        <div class="bar-center">
+          <div class="transport">
+            <button id="mode-btn" class="glass-btn round-btn" title="列表循环">
+              <svg id="mode-ico-list" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+              <svg id="mode-ico-single" class="hidden" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/><text x="10" y="15" font-size="8" fill="currentColor" stroke="none">1</text></svg>
+              <svg id="mode-ico-random" class="hidden" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/></svg>
+            </button>
+            <button id="prev-btn" class="glass-btn round-btn" title="上一曲 (Ctrl+←)">
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg>
+            </button>
+            <button id="play-btn" class="glass-btn solid-btn play-main-btn" title="播放 / 暂停 (Space)">
+              <svg id="play-ico" viewBox="0 0 24 24" width="19" height="19" fill="currentColor"><polygon points="7 4 20 12 7 20 7 4"/></svg>
+              <svg id="pause-ico" class="hidden" viewBox="0 0 24 24" width="19" height="19" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
+              <span id="loading-spinner" class="spinner hidden"></span>
+            </button>
+            <button id="next-btn" class="glass-btn round-btn" title="下一曲 (Ctrl+→)">
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>
+            </button>
+            <span class="time-readout"><span id="time-cur">00:00</span> / <span id="time-tot">00:00</span></span>
+          </div>
+        </div>
+
+        <div class="bar-right">
+          <button id="quality-toggle-btn" class="glass-btn pill-btn quality-trigger-btn" title="切换音质（立即生效）">
+            <span id="quality-label">高品音质</span>
+            <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="18 15 12 9 6 15"/></svg>
+          </button>
+          <button id="eq-toggle-btn" class="glass-btn pill-btn eq-trigger-btn" title="音效与均衡器">音效</button>
+          <div class="vol-group">
+            <button id="mute-btn" class="glass-btn round-btn small" title="静音">
+              <svg id="vol-ico-on" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+              <svg id="vol-ico-off" class="hidden" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
+            </button>
+            <input id="volume-slider" type="range" min="0" max="1" step="0.01" value="0.85" />
+          </div>
+          <button id="comment-toggle-btn" class="glass-btn round-btn comment-bar-btn" title="歌曲评论区">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
+            <span id="comment-count-badge" class="cmt-badge hidden"></span>
+          </button>
+          <button id="desktop-lyric-btn" class="glass-btn round-btn" title="桌面悬浮歌词">词</button>
+          <button id="taskbar-lyric-btn" class="glass-btn round-btn" title="任务栏歌词">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2"/><line x1="2" y1="15" x2="22" y2="15"/><line x1="6" y1="17.5" x2="13" y2="17.5"/></svg>
+          </button>
+          <button id="queue-toggle-btn" class="glass-btn round-btn" title="播放队列">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+          </button>
+        </div>
+      </div>
+    </footer>
+
+    <!-- 全屏沉浸播放舞台 -->
+    <div id="stage-overlay" class="stage-overlay hidden">
+      <div class="stage-main">
+        <div class="stage-left">
+          <div id="disc-box" class="disc-box">
+            <div class="vinyl-stylus" aria-hidden="true"></div>
+            <div class="disc-frame">
+              <img id="stage-cover" src="" alt="" />
+              <span class="disc-fallback">♪</span>
+              <div class="vinyl-spindle"></div>
+            </div>
+          </div>
+          <canvas id="stage-wave" width="380" height="84"></canvas>
+        </div>
+
+        <div class="stage-right">
+          <h1 id="stage-title">未播放音乐</h1>
+          <p id="stage-sub" class="stage-sub">—</p>
+          <div id="lyric-scroll" class="lyric-scroll">
+            <div class="lyric-empty">选择一首歌曲开始播放</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="stage-bottom-bar">
+        <div class="stage-tabs">
+          <button class="glass-btn stage-tab" data-stage-pick="modern">现代封面</button>
+          <button class="glass-btn stage-tab" data-stage-pick="vinyl">黑胶唱片</button>
+          <button class="glass-btn stage-tab" data-stage-pick="wave">实时声波</button>
+          <button class="glass-btn stage-tab" data-stage-pick="lyric">沉浸大词</button>
+          <button id="stage-comment-btn" class="glass-btn stage-tab">评论区</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 顶层向上弹出音质菜单 -->
+    <div id="quality-popover" class="quality-popover hidden">
+      <div class="quality-pop-title">选择播放与下载音质</div>
+      <button class="quality-opt" data-quality="low">
+        <div><strong>标准音质</strong><span>128K · 流畅省流</span></div>
+        <span class="q-check">✓</span>
+      </button>
+      <button class="quality-opt" data-quality="standard">
+        <div><strong>高品音质</strong><span>320K · 清晰饱满</span></div>
+        <span class="q-check">✓</span>
+      </button>
+      <button class="quality-opt" data-quality="high">
+        <div><strong>无损音质</strong><span>FLAC · CD 级无损</span></div>
+        <span class="q-check">✓</span>
+      </button>
+      <button class="quality-opt" data-quality="super">
+        <div><strong>Hi-Res音质</strong><span>24bit · 超清母带</span></div>
+        <span class="q-check">✓</span>
+      </button>
+    </div>
+
+    <!-- 顶层实时音效悬浮面板（挂在根层，永不被播放页遮挡） -->
+    <div id="eq-popover" class="eq-popover hidden">
+      <div class="eq-pop-head">
+        <span>实时音效 (EQ)</span>
+        <button id="eq-reset-btn" class="text-btn">重置</button>
+      </div>
+      <div class="eq-pop-presets">
+        <button class="glass-btn eq-chip" data-eq="flat">原声</button>
+        <button class="glass-btn eq-chip" data-eq="pop">流行</button>
+        <button class="glass-btn eq-chip" data-eq="rock">摇滚</button>
+        <button class="glass-btn eq-chip" data-eq="electronic">重低音</button>
+        <button class="glass-btn eq-chip" data-eq="classical">古典</button>
+        <button class="glass-btn eq-chip" data-eq="jazz">爵士</button>
+      </div>
+      <div class="eq-sliders">
+        <div class="eq-band"><span>60Hz</span><input type="range" class="eq-band-slider" data-band="0" min="-10" max="10" step="1" value="0" /></div>
+        <div class="eq-band"><span>230Hz</span><input type="range" class="eq-band-slider" data-band="1" min="-10" max="10" step="1" value="0" /></div>
+        <div class="eq-band"><span>910Hz</span><input type="range" class="eq-band-slider" data-band="2" min="-10" max="10" step="1" value="0" /></div>
+        <div class="eq-band"><span>3.6kHz</span><input type="range" class="eq-band-slider" data-band="3" min="-10" max="10" step="1" value="0" /></div>
+        <div class="eq-band"><span>14kHz</span><input type="range" class="eq-band-slider" data-band="4" min="-10" max="10" step="1" value="0" /></div>
+      </div>
+    </div>
+
+    <!-- 右键菜单 -->
+    <div id="context-menu" class="context-menu hidden"></div>
+
+    <!-- 全平台链接导入歌单弹窗（全自动使用用户脚本源替换，无多余选项） -->
+    <div id="import-pl-modal" class="modal-mask hidden">
+      <div class="modal-box" style="width:480px;">
+        <div class="modal-head">
+          <h3>全平台导入歌单</h3>
+          <button id="import-pl-close" class="win-btn">✕</button>
+        </div>
+        <p class="page-desc" style="margin-bottom:12px;">
+          粘贴任意平台歌单链接、分享文案或纯文本歌单，自动按顺序替换为你的脚本源（识别不出自动换下一个脚本源）
+        </p>
+        <div class="field-group" style="margin-bottom:10px;">
+          <label>歌单链接 / 分享文案 / 歌单 ID / 多行歌单文字</label>
+          <textarea id="import-pl-url" class="mono-input import-pl-textarea" rows="3" placeholder="例如：https://music.163.com/playlist?id=...&#10;或每行粘贴一首：晴天 - 周杰伦"></textarea>
+        </div>
+        <div class="field-group">
+          <label>自定义歌单名称（选填，留空自动使用原歌单名）</label>
+          <input id="import-pl-name" class="mono-input" type="text" placeholder="留空自动获取原歌单标题" />
+        </div>
+        <div id="import-pl-status" class="import-pl-status hidden"></div>
+        <div id="import-pl-progress-wrap" class="replace-progress-wrap hidden">
+          <div id="import-pl-progress-bar" class="replace-progress-bar"></div>
+        </div>
+        <div class="modal-foot">
+          <button id="import-pl-cancel" class="glass-btn">取消</button>
+          <button id="import-pl-ok" class="glass-btn solid-btn">开始导入</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 歌单一键换脚本源进度弹窗（无需手动挑官方源，直接按你的脚本源顺序全自动替换） -->
+    <div id="replace-src-modal" class="modal-mask hidden">
+      <div class="modal-box" style="width:440px;">
+        <div class="modal-head">
+          <h3 id="replace-src-title">正在替换为你的脚本源</h3>
+          <button id="replace-src-close" class="win-btn">✕</button>
+        </div>
+        <p id="replace-src-desc" class="page-desc" style="margin-bottom:10px;">
+          按顺序使用你启用的脚本源自动匹配，当前脚本识别不出自动顺延下一个脚本源
+        </p>
+        <div id="replace-src-status" class="import-pl-status">准备开始...</div>
+        <div id="replace-src-progress-wrap" class="replace-progress-wrap">
+          <div id="replace-src-progress-bar" class="replace-progress-bar"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 通用输入弹窗（新建/重命名歌单） -->
+    <div id="prompt-modal" class="modal-mask hidden">
+      <div class="modal-box">
+        <div class="modal-head">
+          <h3 id="prompt-title">新建歌单</h3>
+          <button id="prompt-close" class="win-btn">✕</button>
+        </div>
+        <input id="prompt-input" class="mono-input" type="text" placeholder="请输入歌单名称..." />
+        <div class="modal-foot">
+          <button id="prompt-cancel" class="glass-btn">取消</button>
+          <button id="prompt-ok" class="glass-btn solid-btn">确定</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 加入歌单选择弹窗 -->
+    <div id="pick-pl-modal" class="modal-mask hidden">
+      <div class="modal-box">
+        <div class="modal-head">
+          <h3>添加到歌单</h3>
+          <button id="pick-pl-close" class="win-btn">✕</button>
+        </div>
+        <div id="pick-pl-list" class="pick-pl-list"></div>
+        <div class="modal-foot">
+          <button id="pick-pl-new" class="glass-btn">＋ 新建歌单</button>
+          <button id="pick-pl-cancel" class="glass-btn">关闭</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 插件变量设置弹窗 -->
+    <div id="vars-modal" class="modal-mask hidden">
+      <div class="modal-box">
+        <div class="modal-head">
+          <h3 id="vars-title">插件变量配置</h3>
+          <button id="vars-close" class="win-btn">✕</button>
+        </div>
+        <div id="vars-body" class="vars-body"></div>
+        <div class="modal-foot">
+          <button id="vars-cancel" class="glass-btn">取消</button>
+          <button id="vars-save" class="glass-btn solid-btn">保存</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 实时更新推送横幅（后台检测到新版本时自动弹出，不打断听歌） -->
+    <div id="update-push-banner" class="update-push-banner hidden">
+      <div class="upb-info">
+        <strong id="upb-title">发现新版本</strong>
+        <span id="upb-sub">点击立即下载并覆盖升级</span>
+      </div>
+      <div class="upb-ops">
+        <button id="upb-now-btn" class="glass-btn solid-btn" style="height:28px;padding:0 12px;font-size:12px;">立即更新</button>
+        <button id="upb-later-btn" class="win-btn" title="稍后提醒">✕</button>
+      </div>
+    </div>
+
+    <!-- 版本与实时推送更新弹窗 -->
+    <div id="updater-modal" class="modal-mask hidden">
+      <div class="modal-box" style="width:500px;">
+        <div class="modal-head">
+          <h3>版本与实时推送更新</h3>
+          <button id="updater-close" class="win-btn">✕</button>
+        </div>
+        <div class="updater-summary">
+          <div>
+            <div class="updater-ver-line">
+              <span>当前版本</span>
+              <strong id="updater-cur-ver">v1.0.0</strong>
+              <span id="updater-badge" class="plugin-tag">等待检查</span>
+            </div>
+            <p id="updater-status-text" class="page-desc" style="margin-top:6px;">
+              支持实时推送：启动自动检测 + 每 15 分钟后台轮询，发现新版本自动提醒并一键覆盖升级
+            </p>
+          </div>
+        </div>
+        <div id="updater-notes-box" class="updater-notes hidden"></div>
+        <div id="updater-progress-wrap" class="replace-progress-wrap hidden" style="margin:10px 0 4px;">
+          <div id="updater-progress-bar" class="replace-progress-bar"></div>
+        </div>
+        <div id="updater-progress-text" class="sub-muted hidden" style="margin-bottom:10px;"></div>
+        <div id="updater-admin-section" class="hidden">
+          <div class="field-group" style="margin-top:12px;">
+            <label>更新推送源地址（管理员配置：支持 update.json 直链、GitHub 或 Gitee 仓库链接）</label>
+            <input id="updater-feed-input" class="mono-input" type="text" placeholder="例如：https://你的域名/update.json 或 https://github.com/用户名/仓库名" />
+          </div>
+          <div id="updater-managed-info" class="sub-muted" style="margin-top:6px;"></div>
+        </div>
+        <label class="switch-label" style="margin-top:10px;">
+          <input id="updater-auto-toggle" type="checkbox" checked />
+          <span>开启后台实时推送检查（每 15 分钟自动检测新版本与云端音源）</span>
+        </label>
+        <div class="modal-foot">
+          <button id="updater-save-btn" class="glass-btn hidden">保存地址</button>
+          <button id="updater-check-btn" class="glass-btn">检查更新</button>
+          <button id="updater-action-btn" class="glass-btn solid-btn hidden">下载并安装</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 底部轻提示 -->
+    <div id="toast" class="toast hidden"></div>
+  </div>
+
+  <audio id="audio-el" crossorigin="anonymous" preload="auto"></audio>
+  <script src="app.js"></script>
+</body>
+</html>

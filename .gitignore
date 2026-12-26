@@ -1,0 +1,9 @@
+node_modules/
+dist/
+mobile/node_modules/
+mobile/www/
+mobile/android/
+private-sources/
+*.log
+*.keystore
+*.encrypted.json

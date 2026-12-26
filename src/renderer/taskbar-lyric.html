@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>Sakura 任务栏歌词</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: rgba(0, 0, 0, 0.01);
+      font-family: "Microsoft YaHei UI", "PingFang SC", "Segoe UI", sans-serif;
+      cursor: ew-resize;
+    }
+    body.locked { background: transparent; cursor: default; }
+
+    .bar {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      padding: 0 12px;
+      border-radius: 8px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: transparent;
+      transition: background 0.14s ease;
+    }
+    body.hovered:not(.locked) .bar {
+      background: rgba(14, 14, 18, 0.76);
+    }
+
+    .lrc-line {
+      flex: 1;
+      min-width: 0;
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--tb-color, #ffffff);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      text-shadow: var(--tb-shadow, 0 1px 4px rgba(0, 0, 0, 0.85));
+      line-height: 1;
+      pointer-events: none;
+    }
+
+    .ops {
+      display: none;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+      cursor: default;
+    }
+    body.hovered:not(.locked) .ops {
+      display: flex;
+    }
+    .op-btn {
+      height: 22px;
+      min-width: 22px;
+      padding: 0 6px;
+      border-radius: 6px;
+      border: 1px solid rgba(255, 255, 255, 0.24);
+      background: rgba(255, 255, 255, 0.14);
+      color: #fff;
+      font-size: 11px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .op-btn:hover { background: rgba(255, 255, 255, 0.3); }
+    .op-btn:active { transform: scale(0.92); }
+
+    .unlock-btn {
+      display: none;
+      position: absolute;
+      right: 4px;
+      top: 50%;
+      transform: translateY(-50%);
+      height: 20px;
+      padding: 0 7px;
+      border-radius: 6px;
+      border: 1px solid rgba(255, 255, 255, 0.28);
+      background: rgba(10, 10, 14, 0.82);
+      color: #fff;
+      font-size: 10px;
+      cursor: pointer;
+      opacity: 0;
+      transition: opacity 0.15s;
+    }
+    body.locked .unlock-btn { display: inline-flex; align-items: center; }
+    body.locked.hovered .unlock-btn,
+    .unlock-btn:hover { opacity: 1; }
+  </style>
+</head>
+<body>
+  <div class="bar" id="tb-drag">
+    <div id="tb-main" class="lrc-line">Sakura · 任务栏歌词</div>
+    <div class="ops" id="ops">
+      <button class="op-btn" id="tb-left" title="向左移动（可长按）">◀</button>
+      <button class="op-btn" id="tb-right" title="向右移动（可长按）">▶</button>
+      <button class="op-btn" id="tb-tone" title="切换白字 / 黑字">白字</button>
+      <button class="op-btn" id="tb-lock" title="固定位置并鼠标穿透">固定</button>
+      <button class="op-btn" id="tb-close" title="关闭任务栏歌词">✕</button>
+    </div>
+    <button class="unlock-btn" id="tb-unlock" title="解除固定">解锁</button>
+  </div>
+  <script>
+    const cfg = { darkText: false, locked: false };
+
+    function renderCfg() {
+      const color = cfg.darkText ? "#09090b" : "#ffffff";
+      const shadow = cfg.darkText
+        ? "0 1px 2px rgba(255, 255, 255, 0.85)"
+        : "0 1px 4px rgba(0, 0, 0, 0.85)";
+      document.documentElement.style.setProperty("--tb-color", color);
+      document.documentElement.style.setProperty("--tb-shadow", shadow);
+      document.body.classList.toggle("locked", Boolean(cfg.locked));
+      document.getElementById("tb-tone").textContent = cfg.darkText ? "黑字" : "白字";
+      window.taskbarLyricApi.setIgnoreMouse(Boolean(cfg.locked));
+    }
+
+    function save() {
+      window.taskbarLyricApi.saveConfig({ darkText: cfg.darkText, locked: cfg.locked });
+    }
+
+    window.taskbarLyricApi.onHover((hovered) => {
+      document.body.classList.toggle("hovered", Boolean(hovered));
+    });
+
+    // 支持直接左右拖动
+    let dragging = false;
+    const tbDrag = document.getElementById("tb-drag");
+    tbDrag.addEventListener("pointerdown", (e) => {
+      if (cfg.locked || e.button !== 0 || e.target.closest("#ops") || e.target.closest("#tb-unlock")) return;
+      dragging = true;
+      try { tbDrag.setPointerCapture(e.pointerId); } catch (_) {}
+      window.taskbarLyricApi.dragStart();
+    });
+    const endDrag = () => {
+      if (!dragging) return;
+      dragging = false;
+      window.taskbarLyricApi.dragEnd();
+    };
+    tbDrag.addEventListener("pointerup", endDrag);
+    tbDrag.addEventListener("pointercancel", endDrag);
+    window.addEventListener("blur", endDrag);
+
+    // 支持点击或长按 ◀ / ▶ 精准左右移动
+    function bindNudge(id, delta) {
+      const btn = document.getElementById(id);
+      let timer = null;
+      const stop = () => { if (timer) { clearInterval(timer); timer = null; } };
+      btn.addEventListener("mousedown", () => {
+        window.taskbarLyricApi.nudgeX(delta);
+        stop();
+        timer = setInterval(() => window.taskbarLyricApi.nudgeX(delta), 90);
+      });
+      btn.addEventListener("mouseup", stop);
+      btn.addEventListener("mouseleave", stop);
+      window.addEventListener("mouseup", stop);
+    }
+    bindNudge("tb-left", -36);
+    bindNudge("tb-right", 36);
+
+    document.getElementById("tb-tone").addEventListener("click", () => {
+      cfg.darkText = !cfg.darkText;
+      renderCfg();
+      save();
+    });
+    document.getElementById("tb-lock").addEventListener("click", () => {
+      cfg.locked = true;
+      renderCfg();
+      save();
+    });
+    document.getElementById("tb-close").addEventListener("click", () => window.taskbarLyricApi.close());
+
+    const unlock = document.getElementById("tb-unlock");
+    unlock.addEventListener("mouseenter", () => { if (cfg.locked) window.taskbarLyricApi.setIgnoreMouse(false); });
+    unlock.addEventListener("mouseleave", () => { if (cfg.locked) window.taskbarLyricApi.setIgnoreMouse(true); });
+    unlock.addEventListener("click", () => {
+      cfg.locked = false;
+      renderCfg();
+      save();
+    });
+
+    window.taskbarLyricApi.onConfig((c) => {
+      Object.assign(cfg, c || {});
+      renderCfg();
+    });
+    window.taskbarLyricApi.onUpdate((d) => {
+      document.getElementById("tb-main").textContent = d.current || d.title || "Sakura";
+    });
+
+    renderCfg();
+  </script>
+</body>
+</html>

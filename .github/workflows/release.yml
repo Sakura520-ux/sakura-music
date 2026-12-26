@@ -1,0 +1,190 @@
+name: Build & Push Sakura (Windows EXE + Android APK)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "发布版本号（如 1.0.0 或 1.0.1，留空自动使用 package.json 版本）"
+        required: false
+        default: ""
+      release_notes:
+        description: "本次更新日志（推送给电脑和手机用户展示）"
+        required: false
+        default: "性能优化、问题修复与最新云端音源引擎同步"
+
+permissions:
+  contents: write
+
+jobs:
+  meta:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      tag: ${{ steps.ver.outputs.tag }}
+      notes: ${{ steps.ver.outputs.notes }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: ver
+        shell: bash
+        run: |
+          PKG_VER=$(node -p "require('./package.json').version")
+          RAW_VER="${{ github.event.inputs.version }}"
+          if [ -z "$RAW_VER" ] && [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            RAW_VER="${GITHUB_REF_NAME#v}"
+          fi
+          FINAL_VER="${RAW_VER:-$PKG_VER}"
+          FINAL_VER="${FINAL_VER#v}"
+          echo "version=$FINAL_VER" >> "$GITHUB_OUTPUT"
+          echo "tag=v$FINAL_VER" >> "$GITHUB_OUTPUT"
+          NOTES="${{ github.event.inputs.release_notes }}"
+          echo "notes=${NOTES:-Sakura v$FINAL_VER 正式发布}" >> "$GITHUB_OUTPUT"
+
+  build-windows:
+    needs: meta
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: 写入版本号与当前仓库推送源
+        shell: pwsh
+        run: |
+          $ver = "${{ needs.meta.outputs.version }}"
+          $repoUrl = "https://github.com/${{ github.repository }}"
+          $pkg = Get-Content package.json -Raw | ConvertFrom-Json
+          $pkg.version = $ver
+          $pkg | ConvertTo-Json -Depth 10 | Set-Content package.json -Encoding UTF8
+          $upd = Get-Content src/updater.js -Raw
+          $upd = $upd -replace 'const DEFAULT_UPDATE_FEED_URL = "[^"]*";', "const DEFAULT_UPDATE_FEED_URL = `"$repoUrl`";"
+          Set-Content src/updater.js $upd -Encoding UTF8
+      - name: 安装桌面端依赖
+        run: npm install
+      - name: 打包 Windows NSIS 中文安装包
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: npm run build
+      - name: 上传 Windows 安装包产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: |
+            dist/Sakura-Setup-*.exe
+            dist/update.json
+
+  build-android:
+    needs: meta
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: 写入版本号与当前仓库推送源
+        run: |
+          VER="${{ needs.meta.outputs.version }}"
+          REPO_URL="https://github.com/${{ github.repository }}"
+          node -e "const fs=require('fs'); const p=JSON.parse(fs.readFileSync('package.json','utf8')); p.version='$VER'; fs.writeFileSync('package.json',JSON.stringify(p,null,2));"
+          node -e "const fs=require('fs'); let s=fs.readFileSync('src/updater.js','utf8'); s=s.replace(/const DEFAULT_UPDATE_FEED_URL = \"[^\"]*\";/, 'const DEFAULT_UPDATE_FEED_URL = \"$REPO_URL\";'); fs.writeFileSync('src/updater.js',s);"
+      - name: 安装移动端 Capacitor 依赖并生成 Android 工程
+        working-directory: mobile
+        run: |
+          npm install
+          npm run prepare:web
+          npx cap add android
+          node scripts/configure-android.js
+          npx cap sync android
+      - name: 编译并签名 Android Release APK
+        working-directory: mobile/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease
+          # 生成或复用签名密钥（若配置了 ANDROID_KEYSTORE_BASE64 Secret 则复用固定签名以支持无缝覆盖升级）
+          if [ -n "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" ]; then
+            echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > sakura.keystore
+            KS_PASS="${{ secrets.ANDROID_KEYSTORE_PASS }}"
+            KEY_ALIAS="${{ secrets.ANDROID_KEY_ALIAS }}"
+          else
+            KS_PASS="sakura2026"
+            KEY_ALIAS="sakura"
+            keytool -genkey -v -keystore sakura.keystore -alias "$KEY_ALIAS" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "$KS_PASS" -keypass "$KS_PASS" \
+              -dname "CN=Sakura, OU=Music, O=Sakura, L=CN, ST=CN, C=CN"
+          fi
+          BUILD_TOOLS=$(ls -d "$ANDROID_HOME/build-tools"/* | sort -V | tail -n 1)
+          RAW_APK="app/build/outputs/apk/release/app-release-unsigned.apk"
+          ALIGNED_APK="Sakura-aligned.apk"
+          SIGNED_APK="Sakura-${{ needs.meta.outputs.version }}.apk"
+          "$BUILD_TOOLS/zipalign" -v -p 4 "$RAW_APK" "$ALIGNED_APK"
+          "$BUILD_TOOLS/apksigner" sign --ks sakura.keystore --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass "pass:$KS_PASS" --key-pass "pass:$KS_PASS" \
+            --out "$SIGNED_APK" "$ALIGNED_APK"
+          "$BUILD_TOOLS/apksigner" verify "$SIGNED_APK"
+      - name: 上传 Android APK 产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: mobile/android/Sakura-*.apk
+
+  publish-release:
+    needs: [meta, build-windows, build-android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: 合并生成双端统一 update.json 清单
+        run: |
+          node -e '
+            const fs = require("fs");
+            const crypto = require("crypto");
+            const ver = "${{ needs.meta.outputs.version }}";
+            const notes = `${{ needs.meta.outputs.notes }}`;
+            const dir = "release-assets";
+            const exeName = `Sakura-Setup-${ver}.exe`;
+            const apkName = `Sakura-${ver}.apk`;
+            const sha = (f) => crypto.createHash("sha256").update(fs.readFileSync(`${dir}/${f}`)).digest("hex");
+            const sz = (f) => fs.statSync(`${dir}/${f}`).size;
+            const manifest = {
+              version: ver,
+              pubDate: new Date().toISOString(),
+              file: exeName,
+              downloadUrl: exeName,
+              size: sz(exeName),
+              sha256: sha(exeName),
+              androidFile: apkName,
+              androidDownloadUrl: apkName,
+              androidSize: sz(apkName),
+              androidSha256: sha(apkName),
+              force: false,
+              sourcesVersion: `${ver}-core`,
+              sources: [],
+              notes
+            };
+            fs.writeFileSync(`${dir}/update.json`, JSON.stringify(manifest, null, 2));
+          '
+      - name: 发布 GitHub Release（自动推送给所有电脑与手机端）
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.meta.outputs.tag }}
+          name: Sakura ${{ needs.meta.outputs.tag }}
+          body: |
+            ${{ needs.meta.outputs.notes }}
+
+            ### 下载安装
+            - **Windows 电脑安装包**：下载 `Sakura-Setup-${{ needs.meta.outputs.version }}.exe` 双击安装
+            - **Android 手机安装包**：下载 `Sakura-${{ needs.meta.outputs.version }}.apk` 直接安装
+            - 已安装用户会自动收到实时更新推送，无需手动重下！
+          files: |
+            release-assets/Sakura-Setup-*.exe
+            release-assets/Sakura-*.apk
+            release-assets/update.json

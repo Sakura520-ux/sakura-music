@@ -1,0 +1,19 @@
+{
+  "name": "sakura-music-mobile",
+  "version": "1.0.0",
+  "description": "Sakura 音乐播放器 Android 客户端（Capacitor + 加密托管音源 + 实时推送更新）",
+  "scripts": {
+    "prepare:web": "node scripts/sync-web.js",
+    "sync": "npm run prepare:web && npx cap sync android"
+  },
+  "dependencies": {
+    "@capacitor/android": "^6.1.2",
+    "@capacitor/app": "^6.0.1",
+    "@capacitor/core": "^6.1.2",
+    "@capacitor/filesystem": "^6.0.1",
+    "@capacitor/status-bar": "^6.0.1"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^6.1.2"
+  }
+}
