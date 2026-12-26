@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-theme="dark" data-stage-style="modern">
+<html lang="zh-CN" data-theme="dark" data-stage-style="fluid">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -426,13 +426,14 @@
               <div class="settings-row">
                 <div class="settings-info">
                   <strong>播放页风格</strong>
-                  <span>全屏听歌界面默认视觉呈现</span>
+                  <span>全屏听歌界面氛围与视觉呈现</span>
                 </div>
                 <div class="seg-group">
-                  <button class="seg-btn active" data-stage-pick="modern">现代封面</button>
-                  <button class="seg-btn" data-stage-pick="vinyl">黑胶唱片</button>
-                  <button class="seg-btn" data-stage-pick="wave">实时声波</button>
-                  <button class="seg-btn" data-stage-pick="lyric">沉浸大词</button>
+                  <button class="seg-btn active" data-stage-pick="fluid">流光流体</button>
+                  <button class="seg-btn" data-stage-pick="sakura">落樱微风</button>
+                  <button class="seg-btn" data-stage-pick="rain">胶片雨夜</button>
+                  <button class="seg-btn" data-stage-pick="vinyl">黑胶留声</button>
+                  <button class="seg-btn" data-stage-pick="aurora">极光律动</button>
                 </div>
               </div>
               <div class="settings-row desktop-only-row">
@@ -601,8 +602,8 @@
         </div>
 
         <div class="bar-right">
-          <button id="stage-style-toggle-btn" class="glass-btn pill-btn quality-trigger-btn" title="切换播放页风格">
-            <span id="stage-style-label">现代封面</span>
+          <button id="stage-style-toggle-btn" class="glass-btn pill-btn quality-trigger-btn" title="切换播放页氛围风格">
+            <span id="stage-style-label">流光流体</span>
             <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="18 15 12 9 6 15"/></svg>
           </button>
           <button id="quality-toggle-btn" class="glass-btn pill-btn quality-trigger-btn" title="切换音质（立即生效）">
@@ -617,9 +618,8 @@
             </button>
             <input id="volume-slider" type="range" min="0" max="1" step="0.01" value="0.85" />
           </div>
-          <button id="comment-toggle-btn" class="glass-btn round-btn comment-bar-btn" title="评论">
-            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
-            <span id="comment-count-badge" class="cmt-badge hidden"></span>
+          <button id="comment-toggle-btn" class="glass-btn round-btn" title="评论">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
           </button>
           <button id="desktop-lyric-btn" class="glass-btn round-btn" title="桌面悬浮歌词">词</button>
           <button id="taskbar-lyric-btn" class="glass-btn round-btn" title="任务栏歌词">
@@ -632,24 +632,39 @@
       </div>
     </footer>
 
-    <!-- 全屏沉浸播放舞台（极致纯净，样式与评论统一收归底部播控栏） -->
+    <!-- 全屏沉浸氛围播放舞台（5 套独立电影级氛围风格） -->
     <div id="stage-overlay" class="stage-overlay hidden">
+      <div class="stage-backdrop" aria-hidden="true">
+        <div id="stage-bg-a" class="stage-bg-layer"></div>
+        <div id="stage-bg-b" class="stage-bg-layer"></div>
+        <canvas id="stage-ambient" class="stage-ambient-canvas"></canvas>
+        <div class="stage-vignette"></div>
+      </div>
+
       <div class="stage-main">
         <div class="stage-left">
           <div id="disc-box" class="disc-box">
-            <div class="vinyl-stylus" aria-hidden="true"></div>
+            <div class="disc-glow" aria-hidden="true"></div>
+            <div class="vinyl-platter" aria-hidden="true"></div>
+            <div class="vinyl-stylus" aria-hidden="true">
+              <span class="stylus-pivot"></span>
+              <span class="stylus-arm"></span>
+              <span class="stylus-head"></span>
+            </div>
             <div class="disc-frame">
+              <div class="vinyl-grooves" aria-hidden="true"></div>
               <img id="stage-cover" src="" alt="" />
               <span class="disc-fallback">♪</span>
               <div class="vinyl-spindle"></div>
             </div>
           </div>
-          <canvas id="stage-wave" width="380" height="84"></canvas>
         </div>
 
         <div class="stage-right">
-          <h1 id="stage-title">未播放音乐</h1>
-          <p id="stage-sub" class="stage-sub">—</p>
+          <div class="stage-header-meta">
+            <h1 id="stage-title">未播放音乐</h1>
+            <p id="stage-sub" class="stage-sub">—</p>
+          </div>
           <div id="lyric-scroll" class="lyric-scroll">
             <div class="lyric-empty">选择一首歌曲开始播放</div>
           </div>
@@ -657,23 +672,32 @@
       </div>
     </div>
 
-    <!-- 顶层向上弹出播放页风格菜单 -->
-    <div id="stage-style-popover" class="quality-popover hidden">
-      <div class="quality-pop-title">播放页风格</div>
-      <button class="quality-opt" data-stage-pick="modern">
-        <div><strong>现代封面</strong><span>极简封面与同步歌词</span></div>
+    <!-- 顶层向上弹出播放页氛围风格菜单 -->
+    <div id="stage-style-popover" class="quality-popover style-popover hidden">
+      <div class="quality-pop-title">播放页氛围风格</div>
+      <button class="quality-opt style-opt" data-stage-pick="fluid">
+        <span class="style-swatch sw-fluid"></span>
+        <div class="style-opt-text"><strong>流光流体</strong><span>专辑取色 · 柔焦流动光晕</span></div>
         <span class="q-check">✓</span>
       </button>
-      <button class="quality-opt" data-stage-pick="vinyl">
-        <div><strong>黑胶唱片</strong><span>旋转唱片与机械唱针</span></div>
+      <button class="quality-opt style-opt" data-stage-pick="sakura">
+        <span class="style-swatch sw-sakura"></span>
+        <div class="style-opt-text"><strong>落樱微风</strong><span>绯月夜樱 · 物理飘落花瓣</span></div>
         <span class="q-check">✓</span>
       </button>
-      <button class="quality-opt" data-stage-pick="wave">
-        <div><strong>实时声波</strong><span>动态频谱可视化律动</span></div>
+      <button class="quality-opt style-opt" data-stage-pick="rain">
+        <span class="style-swatch sw-rain"></span>
+        <div class="style-opt-text"><strong>胶片雨夜</strong><span>深夜窗雨 · 复古电影暗房</span></div>
         <span class="q-check">✓</span>
       </button>
-      <button class="quality-opt" data-stage-pick="lyric">
-        <div><strong>沉浸大词</strong><span>隐藏封面专注全屏歌词</span></div>
+      <button class="quality-opt style-opt" data-stage-pick="vinyl">
+        <span class="style-swatch sw-vinyl"></span>
+        <div class="style-opt-text"><strong>黑胶留声</strong><span>暖调聚光 · 精工唱盘落针</span></div>
+        <span class="q-check">✓</span>
+      </button>
+      <button class="quality-opt style-opt" data-stage-pick="aurora">
+        <span class="style-swatch sw-aurora"></span>
+        <div class="style-opt-text"><strong>极光律动</strong><span>音频共振 · 剧场居中大词</span></div>
         <span class="q-check">✓</span>
       </button>
     </div>

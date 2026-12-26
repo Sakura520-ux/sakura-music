@@ -195,26 +195,57 @@ html.is-mobile .mb-nav-btn.active {
 html.is-mobile .stage-overlay {
   top: env(safe-area-inset-top, 0px);
   bottom: calc(64px + 54px + env(safe-area-inset-bottom, 0px));
+  padding: 16px 18px;
 }
 html.is-mobile .stage-main {
+  display: flex;
   flex-direction: column;
-  padding: 16px 18px 8px;
   gap: 14px;
 }
 html.is-mobile .disc-box {
-  width: 210px;
-  height: 210px;
+  width: 210px !important;
+  height: 210px !important;
 }
-html.is-mobile #stage-wave {
-  width: 260px;
-  height: 54px;
+html.is-mobile .disc-frame {
+  width: 196px !important;
+  height: 196px !important;
+}
+html.is-mobile[data-stage-style="vinyl"] .disc-frame img {
+  width: 96px !important;
+  height: 96px !important;
+}
+html.is-mobile[data-stage-style="vinyl"] .vinyl-stylus {
+  transform: scale(0.68) rotate(-28deg);
+  top: -16px;
+  right: -4px;
+}
+html.is-mobile[data-stage-style="vinyl"] .disc-box.spinning .vinyl-stylus {
+  transform: scale(0.68) rotate(10deg);
+}
+html.is-mobile[data-stage-style="aurora"] .disc-box {
+  width: 58px !important;
+  height: 58px !important;
+}
+html.is-mobile[data-stage-style="aurora"] .disc-frame {
+  width: 56px !important;
+  height: 56px !important;
 }
 html.is-mobile .stage-right {
   width: 100%;
   text-align: center;
+  align-items: center;
 }
 html.is-mobile #stage-title {
   font-size: 20px;
+}
+html.is-mobile .lyric-scroll {
+  height: auto;
+  flex: 1;
+  padding: 24px 4px 64px;
+}
+html.is-mobile .lyric-line {
+  text-align: center;
+  transform-origin: center center;
 }
 
 /* 评论区 & 队列抽屉手机端全宽弹出 */

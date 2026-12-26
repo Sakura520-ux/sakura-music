@@ -1384,7 +1384,43 @@ html[data-theme="light"] .play-main-btn.playing {
   transform: scale(1.2);
 }
 
-/* ==================== 全屏沉浸舞台 ==================== */
+/* 风格弹出菜单专属色光预览圆点 */
+.style-popover {
+  width: 238px;
+}
+.style-opt {
+  justify-content: flex-start;
+  gap: 10px;
+}
+.style-opt-text {
+  flex: 1;
+  min-width: 0;
+}
+.style-swatch {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow: inset 0 1px 2px rgba(255, 255, 255, 0.25);
+}
+.sw-fluid {
+  background: conic-gradient(from 40deg, #ff7eb3, #7c8cff, #47e3d4, #ff9a76, #ff7eb3);
+}
+.sw-sakura {
+  background: radial-gradient(circle at 32% 30%, #ffd6e6 0%, #f48fb1 48%, #2a1829 100%);
+}
+.sw-rain {
+  background: linear-gradient(140deg, #1b3146 0%, #3d5f78 52%, #d8a974 100%);
+}
+.sw-vinyl {
+  background: radial-gradient(circle, #e2b874 0 24%, #1a1816 26% 74%, #52473a 100%);
+}
+.sw-aurora {
+  background: linear-gradient(135deg, #0b162a 0%, #2cd4bf 46%, #818cf8 82%, #c084fc 100%);
+}
+
+/* ==================== 全屏沉浸氛围舞台 ==================== */
 .stage-overlay {
   position: absolute;
   inset: 60px 0 78px 0;
@@ -1392,45 +1428,113 @@ html[data-theme="light"] .play-main-btn.playing {
   background: var(--bg);
   display: flex;
   flex-direction: column;
-  padding: 28px 40px;
-  animation: fadeIn 0.22s ease;
+  padding: 28px 44px;
+  overflow: hidden;
+  animation: fadeIn 0.24s ease;
+}
+
+.stage-backdrop {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 0;
+  transition: background 0.5s ease;
+}
+.stage-bg-layer {
+  position: absolute;
+  inset: -26%;
+  background-size: cover;
+  background-position: center;
+  opacity: 0;
+  filter: blur(76px) saturate(1.55);
+  transform: scale(1.18);
+  transition: opacity 0.6s ease, background-image 0.6s ease;
+  will-change: transform;
+}
+.stage-ambient-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+}
+.stage-vignette {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  transition: background 0.45s ease;
+}
+
+@keyframes fluidDriftA {
+  0% { transform: translate3d(-4%, -3%, 0) scale(1.22) rotate(0deg); }
+  50% { transform: translate3d(5%, 4%, 0) scale(1.32) rotate(180deg); }
+  100% { transform: translate3d(-4%, -3%, 0) scale(1.22) rotate(360deg); }
+}
+@keyframes fluidDriftB {
+  0% { transform: translate3d(5%, 3%, 0) scale(1.28) rotate(360deg); }
+  50% { transform: translate3d(-5%, -4%, 0) scale(1.18) rotate(180deg); }
+  100% { transform: translate3d(5%, 3%, 0) scale(1.28) rotate(0deg); }
+}
+@keyframes coverBreath {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.022); }
 }
 
 .stage-main {
+  position: relative;
+  z-index: 2;
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 420px 1fr;
+  grid-template-columns: minmax(320px, 430px) 1fr;
   align-items: center;
-  gap: 48px;
+  gap: 54px;
+  max-width: 1220px;
+  width: 100%;
+  margin: 0 auto;
 }
 .stage-left {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 22px;
+  justify-content: center;
 }
 .disc-box {
   position: relative;
-  width: 300px;
-  height: 300px;
+  width: 320px;
+  height: 320px;
   display: flex;
   align-items: center;
   justify-content: center;
 }
+.disc-glow {
+  position: absolute;
+  inset: 14px;
+  border-radius: 26px;
+  background-size: cover;
+  background-position: center;
+  filter: blur(34px) saturate(1.45);
+  opacity: 0;
+  transform: translateY(16px) scale(0.94);
+  transition: opacity 0.45s ease, transform 0.45s ease;
+  pointer-events: none;
+}
 .disc-frame {
   position: relative;
-  width: 280px;
-  height: 280px;
-  border-radius: 20px;
+  z-index: 2;
+  width: 296px;
+  height: 296px;
+  border-radius: 22px;
   overflow: hidden;
-  border: 1px solid var(--border-strong);
+  border: 1px solid rgba(255, 255, 255, 0.14);
   background: var(--bg-elevated);
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.36);
+  box-shadow: 0 26px 64px rgba(0, 0, 0, 0.44);
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: border-radius 0.4s ease;
+  transition: transform 0.5s cubic-bezier(0.22, 1, 0.36, 1), border-radius 0.45s ease, box-shadow 0.45s ease, padding 0.4s ease, background 0.4s ease;
 }
 .disc-frame img {
   position: absolute;
@@ -1442,60 +1546,7 @@ html[data-theme="light"] .play-main-btn.playing {
 }
 .disc-frame img.loaded { display: block; }
 .disc-fallback { font-size: 64px; color: var(--text-muted); }
-.vinyl-stylus, .vinyl-spindle { display: none; }
-
-/* 舞台风格：黑胶唱片 */
-html[data-stage-style="vinyl"] .disc-frame {
-  border-radius: 50%;
-  border: 30px solid #141416;
-  box-shadow: 0 0 0 2px var(--border-strong), 0 24px 60px rgba(0, 0, 0, 0.52);
-  animation: spin 22s linear infinite;
-  animation-play-state: paused;
-}
-html[data-stage-style="vinyl"] .disc-box.spinning .disc-frame {
-  animation-play-state: running;
-}
-html[data-stage-style="vinyl"] .vinyl-spindle {
-  display: block;
-  position: relative;
-  z-index: 3;
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  background: var(--bg);
-  border: 3px solid var(--text-sub);
-}
-html[data-stage-style="vinyl"] .vinyl-stylus {
-  display: block;
-  position: absolute;
-  top: -12px;
-  right: 18px;
-  width: 12px;
-  height: 118px;
-  border-radius: 99px;
-  background: linear-gradient(180deg, #d4d4d8, #71717a);
-  transform-origin: top center;
-  transform: rotate(-34deg);
-  transition: transform 0.45s cubic-bezier(0.34, 1.56, 0.64, 1);
-  z-index: 5;
-}
-html[data-stage-style="vinyl"] .disc-box.spinning .vinyl-stylus {
-  transform: rotate(-8deg);
-}
-
-/* 舞台风格：沉浸大词 */
-html[data-stage-style="lyric"] .stage-main {
-  grid-template-columns: 1fr;
-  text-align: center;
-}
-html[data-stage-style="lyric"] .stage-left { display: none; }
-
-#stage-wave {
-  width: 360px;
-  height: 76px;
-  display: none;
-}
-html[data-stage-style="wave"] #stage-wave { display: block; }
+.vinyl-platter, .vinyl-stylus, .vinyl-spindle, .vinyl-grooves { display: none; }
 
 .stage-right {
   min-width: 0;
@@ -1504,9 +1555,13 @@ html[data-stage-style="wave"] #stage-wave { display: block; }
   flex-direction: column;
   justify-content: center;
 }
+.stage-header-meta {
+  flex-shrink: 0;
+}
 .stage-right h1 {
-  font-size: 28px;
+  font-size: 29px;
   font-weight: 700;
+  letter-spacing: -0.015em;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1515,29 +1570,450 @@ html[data-stage-style="wave"] #stage-wave { display: block; }
   font-size: 14px;
   color: var(--text-sub);
   margin: 6px 0 22px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .lyric-scroll {
-  height: 390px;
+  height: 410px;
+  max-height: calc(100% - 88px);
   overflow-y: auto;
-  padding: 20px 10px 60px 0;
+  padding: 56px 14px 120px 0;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 18px;
+  scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 13%, #000 84%, transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0%, #000 13%, #000 84%, transparent 100%);
 }
+.lyric-scroll::-webkit-scrollbar { display: none; }
 .lyric-line {
-  font-size: 16px;
+  font-size: 16.5px;
   color: var(--text-muted);
-  line-height: 1.55;
+  line-height: 1.58;
   cursor: pointer;
-  transition: color 0.25s, font-size 0.25s, opacity 0.25s;
+  transform-origin: left center;
+  transition: color 0.3s ease, font-size 0.3s ease, opacity 0.3s ease, transform 0.3s ease, filter 0.3s ease, text-shadow 0.3s ease;
 }
-.lyric-line:hover { color: var(--text-sub); }
+.lyric-line:hover { color: var(--text-sub); filter: none; }
 .lyric-line.active {
   color: var(--text);
-  font-size: 21px;
+  font-size: 22px;
   font-weight: 700;
+  filter: none;
 }
-.lyric-empty { color: var(--text-muted); font-size: 14px; margin-top: 80px; }
+.lyric-empty { color: var(--text-muted); font-size: 14px; margin-top: 64px; }
+
+/* ---------- 风格 1：流光流体 (fluid · Apple Music 级专辑流光氛围) ---------- */
+html[data-stage-style="fluid"] .stage-backdrop {
+  background: radial-gradient(circle at 24% 30%, rgba(124, 140, 255, 0.2), transparent 52%),
+    radial-gradient(circle at 78% 72%, rgba(255, 134, 178, 0.16), transparent 54%),
+    #0a0b10;
+}
+html[data-theme="light"][data-stage-style="fluid"] .stage-backdrop {
+  background: radial-gradient(circle at 24% 30%, rgba(154, 174, 255, 0.22), transparent 54%),
+    radial-gradient(circle at 78% 72%, rgba(255, 176, 206, 0.2), transparent 56%),
+    #f6f7fb;
+}
+html[data-stage-style="fluid"] #stage-bg-a.has-art {
+  opacity: 0.62;
+  animation: fluidDriftA 28s linear infinite;
+}
+html[data-stage-style="fluid"] #stage-bg-b.has-art {
+  opacity: 0.42;
+  mix-blend-mode: screen;
+  animation: fluidDriftB 36s linear infinite;
+}
+html[data-theme="light"][data-stage-style="fluid"] #stage-bg-a.has-art {
+  opacity: 0.34;
+  filter: blur(84px) saturate(1.45) brightness(1.08);
+}
+html[data-theme="light"][data-stage-style="fluid"] #stage-bg-b.has-art {
+  opacity: 0.24;
+  mix-blend-mode: multiply;
+  filter: blur(92px) saturate(1.3);
+}
+html[data-stage-style="fluid"] .stage-vignette {
+  background: radial-gradient(circle at 50% 48%, rgba(8, 9, 14, 0.18) 0%, rgba(8, 9, 14, 0.62) 100%);
+}
+html[data-theme="light"][data-stage-style="fluid"] .stage-vignette {
+  background: radial-gradient(circle at 50% 48%, rgba(255, 255, 255, 0.46) 0%, rgba(246, 247, 251, 0.78) 100%);
+}
+html[data-stage-style="fluid"] .disc-glow.has-art {
+  opacity: 0.68;
+}
+html[data-stage-style="fluid"] .disc-frame {
+  width: 312px;
+  height: 312px;
+  border-radius: 24px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  box-shadow: 0 30px 72px rgba(0, 0, 0, 0.45);
+  transform: scale(0.95);
+}
+html[data-stage-style="fluid"] .disc-box.spinning .disc-frame {
+  transform: scale(1);
+  animation: coverBreath 5.5s ease-in-out infinite;
+}
+html[data-stage-style="fluid"] .lyric-line {
+  opacity: 0.56;
+  filter: blur(0.45px);
+}
+html[data-stage-style="fluid"] .lyric-line.active {
+  opacity: 1;
+  font-size: 24px;
+  text-shadow: 0 2px 24px rgba(255, 255, 255, 0.22);
+}
+html[data-theme="light"][data-stage-style="fluid"] .lyric-line.active {
+  text-shadow: 0 2px 18px rgba(0, 0, 0, 0.08);
+}
+
+/* ---------- 风格 2：落樱微风 (sakura · 绯月夜樱 / 晴空樱吹雪) ---------- */
+html[data-stage-style="sakura"] .stage-backdrop {
+  background: radial-gradient(circle at 18% 18%, rgba(244, 143, 177, 0.22), transparent 46%),
+    radial-gradient(circle at 82% 82%, rgba(186, 134, 212, 0.16), transparent 52%),
+    linear-gradient(150deg, #0d0a12 0%, #17101b 52%, #0e0b14 100%);
+}
+html[data-theme="light"][data-stage-style="sakura"] .stage-backdrop {
+  background: radial-gradient(circle at 18% 16%, rgba(255, 198, 218, 0.45), transparent 50%),
+    radial-gradient(circle at 84% 80%, rgba(255, 224, 232, 0.5), transparent 54%),
+    linear-gradient(155deg, #fdf8f9 0%, #f8edf1 52%, #f4e6ec 100%);
+}
+html[data-stage-style="sakura"] #stage-bg-a.has-art {
+  opacity: 0.24;
+  filter: blur(90px) saturate(1.1);
+}
+html[data-stage-style="sakura"] .stage-vignette {
+  background: radial-gradient(circle at 50% 45%, transparent 35%, rgba(12, 7, 16, 0.48) 100%);
+}
+html[data-theme="light"][data-stage-style="sakura"] .stage-vignette {
+  background: radial-gradient(circle at 50% 45%, transparent 45%, rgba(235, 206, 216, 0.28) 100%);
+}
+html[data-stage-style="sakura"] .disc-frame {
+  width: 292px;
+  height: 292px;
+  padding: 10px;
+  border-radius: 26px;
+  background: rgba(255, 228, 238, 0.08);
+  border: 1px solid rgba(255, 204, 222, 0.26);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.42), 0 0 42px rgba(244, 143, 177, 0.14);
+}
+html[data-theme="light"][data-stage-style="sakura"] .disc-frame {
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid rgba(226, 150, 178, 0.34);
+  box-shadow: 0 20px 52px rgba(176, 98, 126, 0.16);
+}
+html[data-stage-style="sakura"] .disc-frame img {
+  inset: 10px;
+  width: calc(100% - 20px);
+  height: calc(100% - 20px);
+  border-radius: 17px;
+}
+html[data-stage-style="sakura"] .stage-right h1 {
+  font-family: "Noto Serif SC", "Songti SC", "STSong", "SimSun", Georgia, serif;
+  font-size: 31px;
+  letter-spacing: 0.03em;
+}
+html[data-stage-style="sakura"] .lyric-line {
+  letter-spacing: 0.03em;
+  opacity: 0.62;
+}
+html[data-stage-style="sakura"] .lyric-line.active {
+  opacity: 1;
+  color: #ffe4ee;
+  text-shadow: 0 0 22px rgba(244, 143, 177, 0.36);
+}
+html[data-theme="light"][data-stage-style="sakura"] .lyric-line.active {
+  color: #2f1a24;
+  text-shadow: 0 2px 14px rgba(224, 126, 160, 0.25);
+}
+
+/* ---------- 风格 3：胶片雨夜 (rain · Lo-Fi 深夜窗雨与复古暗房) ---------- */
+html[data-stage-style="rain"] .stage-backdrop {
+  background: radial-gradient(circle at 20% 25%, rgba(62, 114, 148, 0.24), transparent 50%),
+    radial-gradient(circle at 80% 78%, rgba(214, 152, 92, 0.14), transparent 48%),
+    linear-gradient(168deg, #070c12 0%, #0d1620 55%, #090e14 100%);
+}
+html[data-theme="light"][data-stage-style="rain"] .stage-backdrop {
+  background: radial-gradient(circle at 20% 20%, rgba(164, 188, 210, 0.34), transparent 52%),
+    radial-gradient(circle at 82% 80%, rgba(220, 206, 188, 0.3), transparent 50%),
+    linear-gradient(168deg, #edf2f6 0%, #e1e8ef 55%, #e8edf2 100%);
+}
+html[data-stage-style="rain"] #stage-bg-a.has-art {
+  opacity: 0.18;
+  filter: blur(88px) saturate(0.75);
+}
+html[data-stage-style="rain"] .stage-vignette {
+  background: radial-gradient(ellipse at center, transparent 36%, rgba(3, 6, 10, 0.68) 100%);
+}
+html[data-theme="light"][data-stage-style="rain"] .stage-vignette {
+  background: radial-gradient(ellipse at center, transparent 48%, rgba(130, 148, 168, 0.22) 100%);
+}
+html[data-stage-style="rain"] .disc-frame {
+  width: 286px;
+  height: 312px;
+  padding: 11px 11px 36px;
+  border-radius: 6px;
+  background: #171c22;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 28px 66px rgba(0, 0, 0, 0.62);
+}
+html[data-theme="light"][data-stage-style="rain"] .disc-frame {
+  background: #fdfdfc;
+  border: 1px solid rgba(30, 48, 66, 0.12);
+  box-shadow: 0 22px 54px rgba(32, 52, 72, 0.16);
+}
+html[data-stage-style="rain"] .disc-frame img {
+  inset: 11px 11px 36px 11px;
+  width: calc(100% - 22px);
+  height: calc(100% - 47px);
+  border-radius: 2px;
+  filter: contrast(1.04) saturate(0.92);
+}
+html[data-stage-style="rain"] .stage-right h1 {
+  font-size: 27px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+html[data-stage-style="rain"] .lyric-scroll {
+  gap: 20px;
+}
+html[data-stage-style="rain"] .lyric-line {
+  font-size: 15.5px;
+  opacity: 0.58;
+}
+html[data-stage-style="rain"] .lyric-line.active {
+  opacity: 1;
+  font-size: 20.5px;
+  color: #e6f0f8;
+  text-shadow: 0 2px 16px rgba(120, 178, 224, 0.26);
+}
+html[data-theme="light"][data-stage-style="rain"] .lyric-line.active {
+  color: #162433;
+  text-shadow: none;
+}
+
+/* ---------- 风格 4：黑胶留声 (vinyl · 暖调聚光 + 精工沟槽唱盘与三段式唱臂) ---------- */
+html[data-stage-style="vinyl"] .stage-backdrop {
+  background: radial-gradient(circle at 30% 42%, rgba(218, 174, 108, 0.18), transparent 46%),
+    radial-gradient(circle at 75% 22%, rgba(164, 120, 74, 0.12), transparent 50%),
+    linear-gradient(155deg, #0d0b09 0%, #15110d 54%, #0a0908 100%);
+}
+html[data-theme="light"][data-stage-style="vinyl"] .stage-backdrop {
+  background: radial-gradient(circle at 30% 42%, rgba(222, 188, 134, 0.28), transparent 48%),
+    linear-gradient(155deg, #f8f5ef 0%, #efe9de 100%);
+}
+html[data-stage-style="vinyl"] .stage-vignette {
+  background: radial-gradient(circle at 38% 50%, transparent 32%, rgba(6, 5, 4, 0.62) 100%);
+}
+html[data-theme="light"][data-stage-style="vinyl"] .stage-vignette {
+  background: radial-gradient(circle at 38% 50%, transparent 45%, rgba(166, 146, 118, 0.2) 100%);
+}
+html[data-stage-style="vinyl"] .disc-box {
+  width: 344px;
+  height: 344px;
+}
+html[data-stage-style="vinyl"] .vinyl-platter {
+  display: block;
+  position: absolute;
+  inset: 6px;
+  border-radius: 50%;
+  background: radial-gradient(circle, #2a2622 0%, #171513 78%, #3c342b 100%);
+  box-shadow: 0 28px 70px rgba(0, 0, 0, 0.62), inset 0 1px 2px rgba(255, 232, 198, 0.16);
+}
+html[data-stage-style="vinyl"] .disc-frame {
+  width: 310px;
+  height: 310px;
+  border-radius: 50%;
+  border: 2px solid #2b2723;
+  background: #0d0d0e;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
+  animation: spin 18s linear infinite;
+  animation-play-state: paused;
+}
+html[data-stage-style="vinyl"] .disc-box.spinning .disc-frame {
+  animation-play-state: running;
+}
+html[data-stage-style="vinyl"] .vinyl-grooves {
+  display: block;
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background:
+    conic-gradient(
+      from 25deg,
+      rgba(255, 235, 200, 0.09) 0deg,
+      transparent 42deg,
+      transparent 160deg,
+      rgba(255, 235, 200, 0.08) 205deg,
+      transparent 255deg,
+      rgba(255, 235, 200, 0.09) 360deg
+    ),
+    repeating-radial-gradient(
+      circle at center,
+      rgba(255, 255, 255, 0.03) 0px,
+      rgba(255, 255, 255, 0.03) 1px,
+      rgba(0, 0, 0, 0.35) 2px,
+      rgba(0, 0, 0, 0.35) 3.6px
+    );
+  z-index: 1;
+}
+html[data-stage-style="vinyl"] .disc-frame img {
+  inset: 50%;
+  width: 148px;
+  height: 148px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  border: 3px solid #1c1916;
+  z-index: 2;
+}
+html[data-stage-style="vinyl"] .disc-fallback {
+  position: relative;
+  z-index: 2;
+  font-size: 40px;
+}
+html[data-stage-style="vinyl"] .vinyl-spindle {
+  display: block;
+  position: relative;
+  z-index: 3;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #f5e6cc, #8d7858);
+  border: 3px solid #161412;
+  box-shadow: 0 0 0 2px rgba(255, 228, 184, 0.25);
+}
+html[data-stage-style="vinyl"] .vinyl-stylus {
+  display: block;
+  position: absolute;
+  top: -8px;
+  right: 8px;
+  width: 44px;
+  height: 174px;
+  transform-origin: 22px 22px;
+  transform: rotate(-28deg);
+  transition: transform 0.58s cubic-bezier(0.32, 1.24, 0.54, 1);
+  z-index: 6;
+  pointer-events: none;
+}
+html[data-stage-style="vinyl"] .disc-box.spinning .vinyl-stylus {
+  transform: rotate(10deg);
+}
+html[data-stage-style="vinyl"] .stylus-pivot {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #e5d8c3, #5b4f41);
+  border: 3px solid #1e1b18;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
+}
+html[data-stage-style="vinyl"] .stylus-arm {
+  position: absolute;
+  top: 26px;
+  left: 19px;
+  width: 6px;
+  height: 122px;
+  border-radius: 99px;
+  background: linear-gradient(90deg, #9d907e, #efe3cf, #6e6354);
+  box-shadow: 2px 4px 10px rgba(0, 0, 0, 0.45);
+}
+html[data-stage-style="vinyl"] .stylus-head {
+  position: absolute;
+  bottom: 8px;
+  left: 11px;
+  width: 18px;
+  height: 28px;
+  border-radius: 4px 4px 7px 7px;
+  background: linear-gradient(180deg, #322c26, #141210);
+  border: 1px solid rgba(236, 206, 158, 0.4);
+  transform: rotate(18deg);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.55);
+}
+html[data-stage-style="vinyl"] .lyric-line.active {
+  color: #f6e7cb;
+  text-shadow: 0 0 18px rgba(218, 174, 108, 0.28);
+}
+html[data-theme="light"][data-stage-style="vinyl"] .lyric-line.active {
+  color: #291f14;
+  text-shadow: none;
+}
+
+/* ---------- 风格 5：极光律动 (aurora · 极光帷幕音频共振 + 剧场居中大词) ---------- */
+html[data-stage-style="aurora"] .stage-backdrop {
+  background: linear-gradient(180deg, #040814 0%, #071222 52%, #050912 100%);
+}
+html[data-theme="light"][data-stage-style="aurora"] .stage-backdrop {
+  background: linear-gradient(180deg, #eaf2f9 0%, #e4eef7 52%, #edf3f9 100%);
+}
+html[data-stage-style="aurora"] .stage-vignette {
+  background: radial-gradient(circle at 50% 44%, transparent 35%, rgba(4, 7, 16, 0.56) 100%);
+}
+html[data-theme="light"][data-stage-style="aurora"] .stage-vignette {
+  background: radial-gradient(circle at 50% 44%, transparent 45%, rgba(154, 182, 212, 0.18) 100%);
+}
+html[data-stage-style="aurora"] .stage-main {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  max-width: 860px;
+}
+html[data-stage-style="aurora"] .stage-left {
+  flex-direction: row;
+}
+html[data-stage-style="aurora"] .disc-box {
+  width: 68px;
+  height: 68px;
+}
+html[data-stage-style="aurora"] .disc-frame {
+  width: 64px;
+  height: 64px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.36);
+}
+html[data-stage-style="aurora"] .disc-fallback { font-size: 24px; }
+html[data-stage-style="aurora"] .stage-right {
+  width: 100%;
+  height: auto;
+  flex: 1;
+  min-height: 0;
+  align-items: center;
+  text-align: center;
+}
+html[data-stage-style="aurora"] .stage-right h1 {
+  font-size: 22px;
+}
+html[data-stage-style="aurora"] .stage-sub {
+  margin: 4px 0 14px;
+}
+html[data-stage-style="aurora"] .lyric-scroll {
+  width: 100%;
+  height: 100%;
+  max-height: 430px;
+  padding: 46px 8px 100px;
+  align-items: center;
+}
+html[data-stage-style="aurora"] .lyric-line {
+  font-size: 18px;
+  text-align: center;
+  transform-origin: center center;
+  opacity: 0.5;
+}
+html[data-stage-style="aurora"] .lyric-line.active {
+  opacity: 1;
+  font-size: 26px;
+  color: #ecfeff;
+  text-shadow: 0 0 28px rgba(72, 224, 210, 0.45);
+}
+html[data-theme="light"][data-stage-style="aurora"] .lyric-line.active {
+  color: #0e2438;
+  text-shadow: 0 2px 18px rgba(56, 178, 172, 0.22);
+}
 
 /* 右键菜单 & 弹窗 & 提示 */
 .context-menu {
@@ -1905,25 +2381,6 @@ html[data-stage-style="wave"] #stage-wave { display: block; }
 }
 
 /* ==================== 极简右侧歌曲评论区 ==================== */
-.comment-bar-btn {
-  position: relative;
-}
-.cmt-badge {
-  position: absolute;
-  top: -3px;
-  right: -4px;
-  min-width: 14px;
-  height: 14px;
-  padding: 0 3.5px;
-  border-radius: 999px;
-  background: var(--solid-bg);
-  color: var(--solid-text);
-  font-size: 8.5px;
-  font-weight: 700;
-  line-height: 14px;
-  text-align: center;
-  pointer-events: none;
-}
 .comments-drawer {
   position: absolute;
   top: 60px;
@@ -1997,8 +2454,9 @@ html[data-stage-style="wave"] #stage-wave { display: block; }
 }
 .comments-list {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
-  padding: 8px 14px;
+  padding: 8px 14px 16px;
   display: flex;
   flex-direction: column;
 }
@@ -2009,8 +2467,17 @@ html[data-stage-style="wave"] #stage-wave { display: block; }
   gap: 10px;
   padding: 11px 0;
   border-bottom: 1px solid var(--border);
-  content-visibility: auto;
-  contain-intrinsic-size: 1px 76px;
+  flex-shrink: 0;
+}
+.cmt-more-bar {
+  padding: 12px 0 6px;
+  display: flex;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.cmt-more-hint {
+  font-size: 11.5px;
+  color: var(--text-muted);
 }
 .cmt-card:last-child {
   border-bottom: none;

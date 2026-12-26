@@ -846,8 +846,8 @@
     return { rawLrc, artwork };
   }
 
-  async function fetchSongComments(song, page = 1) {
-    if (!song || !song.title) return { total: 0, hasMore: false, hotComments: [], comments: [] };
+  async function fetchSongComments(song, page = 1, opts = {}) {
+    if (!song || !song.title) return { total: 0, hasMore: false, hasMoreHot: false, hotComments: [], comments: [] };
     const ck = `${song.title}::${song.artist || ""}`;
     let wyId = "";
     if ((song._lxSource || song.lxSource) === "wy" && /^\d{4,}$/.test(String(song.id || ""))) {
@@ -855,36 +855,76 @@
     } else if (commentIdCache.has(ck)) {
       wyId = commentIdCache.get(ck);
     } else {
-      const q = song.artist ? `${song.title} ${String(song.artist).split(/[\/,、&]/)[0].trim()}` : song.title;
-      const s = await searchForLxSource("wy", q, 1);
-      const best = pickBestCandidate(song, s.data || []);
-      if (best && /^\d{4,}$/.test(String(best.id))) {
-        wyId = String(best.id);
-        commentIdCache.set(ck, wyId);
+      const cleanTitle = String(song.title || "").trim();
+      const stripParens = cleanTitle.replace(/[\(\[（【].*?[\)\]）】]/g, "").trim();
+      const cleanArtist = String(song.artist || "").split(/[\/,、&]/)[0].trim();
+      const queries = [
+        cleanArtist ? `${cleanTitle} ${cleanArtist}` : cleanTitle,
+        stripParens && stripParens !== cleanTitle ? (cleanArtist ? `${stripParens} ${cleanArtist}` : stripParens) : "",
+      ].filter(Boolean);
+      for (const q of queries) {
+        const s = await searchForLxSource("wy", q, 1);
+        const best = pickBestCandidate(song, s.data || []);
+        if (best && /^\d{4,}$/.test(String(best.id))) {
+          wyId = String(best.id);
+          commentIdCache.set(ck, wyId);
+          break;
+        }
       }
     }
-    if (!wyId) return { total: 0, hasMore: false, hotComments: [], comments: [] };
-    const data = parseJsonLoose(
-      (await nativeRequest(`https://music.163.com/api/v1/resource/comments/R_SO_4_${wyId}`, {
-        params: { limit: 20, offset: (Math.max(1, page) - 1) * 20 },
-        headers: { referer: "https://music.163.com/" },
-      })).data
-    );
+    if (!wyId) return { total: 0, hasMore: false, hasMoreHot: false, hotComments: [], comments: [] };
+
     const mapC = (c) => ({
       id: String(c.commentId || ""),
       user: c.user?.nickname || "云端乐迷",
       avatar: fixImg(c.user?.avatarUrl || ""),
       content: String(c.content || "").trim(),
+      time: Number(c.time) || 0,
       timeStr: c.timeStr || "",
       likedCount: Number(c.likedCount) || 0,
       ip: c.ipLocation?.location || "",
       replied: c.beReplied?.[0]?.content ? { user: c.beReplied[0].user?.nickname || "乐迷", content: c.beReplied[0].content } : null,
     });
+
+    const safePage = Math.max(1, Number(page) || 1);
+    const limit = 30;
+    const tab = String(opts?.tab || "all");
+    if (tab === "hot" && safePage > 1) {
+      const data = parseJsonLoose(
+        (await nativeRequest(`https://music.163.com/api/v1/resource/hotcomments/R_SO_4_${wyId}`, {
+          params: { limit, offset: (safePage - 1) * limit },
+          headers: { referer: "https://music.163.com/" },
+        })).data
+      );
+      const hotList = (data?.hotComments || []).map(mapC);
+      return {
+        total: Number(data?.total) || 0,
+        hasMore: false,
+        hasMoreHot: Boolean(data?.hasMore) && hotList.length > 0,
+        hotComments: hotList,
+        comments: [],
+      };
+    }
+
+    const beforeCursor = Number(opts?.before) || 0;
+    const params =
+      safePage > 1 && beforeCursor > 0
+        ? { limit, offset: 0, before: beforeCursor }
+        : { limit, offset: (safePage - 1) * limit };
+    const data = parseJsonLoose(
+      (await nativeRequest(`https://music.163.com/api/v1/resource/comments/R_SO_4_${wyId}`, {
+        params,
+        headers: { referer: "https://music.163.com/" },
+      })).data
+    );
+    const list = (data?.comments || []).map(mapC);
+    const hotList = safePage === 1 ? (data?.hotComments || []).map(mapC) : [];
     return {
       total: Number(data?.total) || 0,
-      hasMore: Boolean(data?.more),
-      hotComments: page === 1 ? (data?.hotComments || []).map(mapC) : [],
-      comments: (data?.comments || []).map(mapC),
+      hasMore: Boolean(data?.more) && list.length > 0,
+      hasMoreHot: safePage === 1 ? Boolean(data?.moreHot) || hotList.length >= 15 : false,
+      hotComments: hotList,
+      comments: list,
     };
   }
 
@@ -1134,7 +1174,7 @@
       try { await resolveMediaUrl(song, quality); return { ok: true }; } catch (_) { return { ok: false }; }
     },
     getLyric: (song) => fetchLyricAndCover(song),
-    getSongComments: (song, page) => fetchSongComments(song, page || 1),
+    getSongComments: (song, page, opts) => fetchSongComments(song, page || 1, opts || {}),
     getDiscoverCharts: async () => ({ mode: "wy_public", charts: PUBLIC_WY_CHARTS }),
     getDiscoverChartSongs: async (_, __, chart) => fetchWyChart(chart.id),
     getDailyRecommend: async (seedArtists = [], salt = 0) => {
@@ -1361,14 +1401,26 @@
           if (el && !el.classList.contains("hidden")) { el.classList.add("hidden"); return; }
         }
         const cmt = document.getElementById("comments-drawer");
-        if (cmt && !cmt.classList.contains("hidden")) { cmt.classList.add("hidden"); return; }
+        if (cmt && !cmt.classList.contains("hidden")) {
+          cmt.classList.add("hidden");
+          document.getElementById("comment-toggle-btn")?.classList.remove("active");
+          return;
+        }
         const qd = document.getElementById("queue-drawer");
-        if (qd && !qd.classList.contains("hidden")) { qd.classList.add("hidden"); return; }
+        if (qd && !qd.classList.contains("hidden")) {
+          qd.classList.add("hidden");
+          document.getElementById("queue-toggle-btn")?.classList.remove("active");
+          return;
+        }
         if (appEl.classList.contains("mb-sidebar-open")) { closeSidebar(); return; }
         const stage = document.getElementById("stage-overlay");
         if (stage && !stage.classList.contains("hidden")) {
-          stage.classList.add("hidden");
-          appEl.classList.remove("stage-open");
+          if (typeof window.setStageOverlayOpen === "function") {
+            window.setStageOverlayOpen(false);
+          } else {
+            stage.classList.add("hidden");
+            appEl.classList.remove("stage-open");
+          }
           return;
         }
         CapApp.minimizeApp?.();

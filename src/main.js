@@ -386,7 +386,7 @@ function getDefaultPlayerState() {
     playMode: "list",
     quality: "standard",
     theme: "dark",
-    stageStyle: "modern",
+    stageStyle: "fluid",
     eqPreset: "flat",
     playbackRate: 1,
     crossfade: true,
@@ -1077,8 +1077,8 @@ app.whenReady().then(async () => {
     }
   });
   ipcMain.handle("music:lyric", async (_, musicItem) => pluginManager.getLyric(musicItem));
-  ipcMain.handle("music:comments", async (_, musicItem, page) =>
-    pluginManager.getSongComments(musicItem, page || 1, 20)
+  ipcMain.handle("music:comments", async (_, musicItem, page, opts) =>
+    pluginManager.getSongComments(musicItem, page || 1, 30, opts || {})
   );
   ipcMain.handle("music:discover-charts", () => pluginManager.getDiscoverCharts());
   ipcMain.handle("music:discover-chart-songs", (_, mode, pluginId, chartItem) =>

@@ -6,10 +6,11 @@ const QUALITY_LABELS = {
 };
 
 const STAGE_STYLE_LABELS = {
-  modern: "现代封面",
-  vinyl: "黑胶唱片",
-  wave: "实时声波",
-  lyric: "沉浸大词",
+  fluid: "流光流体",
+  sakura: "落樱微风",
+  rain: "胶片雨夜",
+  vinyl: "黑胶留声",
+  aurora: "极光律动",
 };
 
 const EQ_GAINS = {
@@ -39,7 +40,7 @@ const state = {
   playMode: "list",
   quality: "standard",
   theme: "dark",
-  stageStyle: "modern",
+  stageStyle: "fluid",
   eqPreset: "flat",
   playbackRate: 1,
   crossfade: true,
@@ -84,9 +85,10 @@ const state = {
   userComments: {},
   likedCommentIds: new Set(),
   commentTab: "hot",
-  commentPage: 1,
+  commentHotPage: 1,
+  commentNewPage: 1,
   commentSongKey: "",
-  commentData: { total: 0, hasMore: false, hotComments: [], comments: [] },
+  commentData: { total: 0, hasMore: false, hasMoreHot: false, hotComments: [], comments: [] },
 };
 
 const audio = document.getElementById("audio-el");
@@ -258,7 +260,7 @@ document.addEventListener("click", (e) => {
   setTimeout(() => r.remove(), 520);
 });
 
-// Web Audio 实时声波 + 5段均衡器
+// Web Audio 实时音频分析 + 5段均衡器
 function ensureAudioGraph() {
   if (audioCtx) {
     if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
@@ -292,63 +294,335 @@ function ensureAudioGraph() {
   } catch (_) {}
 }
 
-// 按需启停声波渲染：仅在全屏播放页展开且处于「实时声波」模式时运行，彻底消除后台空转 CPU/GPU
-function shouldRunStageWave() {
+// ==================== 动态氛围粒子 / 流体 / 极光 Canvas 引擎 ====================
+// 仅在全屏播放页展开且窗口可见时按需运行，收起后立即停止渲染，零后台耗电
+const ambientPools = {
+  sakura: [],
+  rainDrops: [],
+  rainBeads: [],
+  rainBokeh: [],
+  vinylDust: [],
+  auroraStars: [],
+};
+let ambientW = 0;
+let ambientH = 0;
+let ambientLastTs = 0;
+let ambientPhase = 0;
+let smoothBass = 0;
+
+function ensureAmbientPools(w, h) {
+  if (!w || !h) return;
+  if (!ambientPools.sakura.length) {
+    for (let i = 0; i < 38; i++) {
+      ambientPools.sakura.push({
+        x: Math.random() * w,
+        y: Math.random() * h,
+        size: 6 + Math.random() * 9,
+        vx: 14 + Math.random() * 24,
+        vy: 18 + Math.random() * 28,
+        rot: Math.random() * Math.PI * 2,
+        rotSpd: (Math.random() - 0.5) * 1.4,
+        swayPhase: Math.random() * Math.PI * 2,
+        swayAmp: 12 + Math.random() * 20,
+        flip: Math.random() * Math.PI * 2,
+        flipSpd: 0.8 + Math.random() * 1.4,
+        alpha: 0.35 + Math.random() * 0.5,
+      });
+    }
+  }
+  if (!ambientPools.rainDrops.length) {
+    for (let i = 0; i < 68; i++) {
+      ambientPools.rainDrops.push({
+        x: Math.random() * w,
+        y: Math.random() * h,
+        len: 18 + Math.random() * 34,
+        spd: 380 + Math.random() * 340,
+        alpha: 0.1 + Math.random() * 0.22,
+      });
+    }
+    for (let i = 0; i < 16; i++) {
+      ambientPools.rainBeads.push({
+        x: Math.random() * w,
+        y: Math.random() * h,
+        r: 1.8 + Math.random() * 2.8,
+        spd: 8 + Math.random() * 24,
+        pauseT: Math.random() * 2,
+        alpha: 0.24 + Math.random() * 0.3,
+      });
+    }
+    for (let i = 0; i < 5; i++) {
+      ambientPools.rainBokeh.push({
+        x: (0.1 + Math.random() * 0.8) * w,
+        y: (0.12 + Math.random() * 0.72) * h,
+        r: 48 + Math.random() * 75,
+        warm: i % 2 === 0,
+        phase: Math.random() * Math.PI * 2,
+      });
+    }
+  }
+  if (!ambientPools.vinylDust.length) {
+    for (let i = 0; i < 30; i++) {
+      ambientPools.vinylDust.push({
+        x: Math.random() * w,
+        y: Math.random() * h,
+        r: 0.9 + Math.random() * 1.8,
+        vx: (Math.random() - 0.5) * 9,
+        vy: -4 - Math.random() * 10,
+        phase: Math.random() * Math.PI * 2,
+      });
+    }
+  }
+  if (!ambientPools.auroraStars.length) {
+    for (let i = 0; i < 46; i++) {
+      ambientPools.auroraStars.push({
+        x: Math.random() * w,
+        y: Math.random() * h * 0.78,
+        r: 0.7 + Math.random() * 1.5,
+        phase: Math.random() * Math.PI * 2,
+        spd: 0.8 + Math.random() * 1.6,
+      });
+    }
+  }
+}
+
+function shouldRunStageAmbient() {
   const stageEl = document.getElementById("stage-overlay");
-  return state.stageStyle === "wave" && stageEl && !stageEl.classList.contains("hidden");
+  return Boolean(stageEl && !stageEl.classList.contains("hidden") && !document.hidden);
 }
 
 function syncStageWaveLoop() {
-  if (shouldRunStageWave()) {
-    if (!waveRafId) waveRafId = requestAnimationFrame(drawStageWave);
+  if (shouldRunStageAmbient()) {
+    if (!waveRafId) {
+      ambientLastTs = performance.now();
+      waveRafId = requestAnimationFrame(drawStageAmbient);
+    }
   } else if (waveRafId) {
     cancelAnimationFrame(waveRafId);
     waveRafId = null;
   }
 }
 
-function drawStageWave() {
+function drawStageAmbient(ts) {
   waveRafId = null;
-  if (!shouldRunStageWave()) return;
-  const canvas = document.getElementById("stage-wave");
-  const ctx = canvas.getContext("2d");
-  const w = canvas.width;
-  const h = canvas.height;
-  ctx.clearRect(0, 0, w, h);
+  if (!shouldRunStageAmbient()) return;
 
-  let hasEnergy = false;
+  const canvas = document.getElementById("stage-ambient");
+  if (!canvas) return;
+  const rect = canvas.getBoundingClientRect();
+  const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+  const targetW = Math.max(1, Math.round(rect.width * dpr));
+  const targetH = Math.max(1, Math.round(rect.height * dpr));
+  if (canvas.width !== targetW || canvas.height !== targetH) {
+    canvas.width = targetW;
+    canvas.height = targetH;
+  }
+  const w = rect.width;
+  const h = rect.height;
+  if (Math.abs(w - ambientW) > 60 || Math.abs(h - ambientH) > 60) {
+    ambientW = w;
+    ambientH = h;
+    for (const k of Object.keys(ambientPools)) ambientPools[k].length = 0;
+  }
+  ensureAmbientPools(w, h);
+
+  const dt = Math.min(0.05, Math.max(0.008, (ts - (ambientLastTs || ts)) / 1000));
+  ambientLastTs = ts;
+  ambientPhase += dt;
+
+  // 采样音频低频能量（未播放或静音时平缓衰减）
+  let rawBass = 0;
   if (analyser && freqData && !audio.paused) {
     analyser.getByteFrequencyData(freqData);
-    hasEnergy = true;
-  } else if (freqData) {
-    for (let i = 0; i < freqData.length; i++) {
-      if (freqData[i] > 0) {
-        freqData[i] = Math.max(0, freqData[i] - 8);
-        if (freqData[i] > 0) hasEnergy = true;
+    let sum = 0;
+    const bins = Math.min(14, freqData.length);
+    for (let i = 0; i < bins; i++) sum += freqData[i];
+    rawBass = sum / (bins * 255);
+  }
+  smoothBass += (rawBass - smoothBass) * Math.min(1, dt * 8);
+
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+
+  const isLight = state.theme === "light";
+  const style = state.stageStyle;
+
+  if (style === "fluid") {
+    // 随低频呼吸游动的柔光雾团
+    const orbs = [
+      { cx: w * (0.28 + Math.sin(ambientPhase * 0.25) * 0.08), cy: h * (0.35 + Math.cos(ambientPhase * 0.2) * 0.08), r: Math.min(w, h) * (0.38 + smoothBass * 0.1), c: isLight ? "rgba(124,148,255,0.12)" : "rgba(255,255,255,0.09)" },
+      { cx: w * (0.74 + Math.cos(ambientPhase * 0.22) * 0.09), cy: h * (0.64 + Math.sin(ambientPhase * 0.27) * 0.09), r: Math.min(w, h) * (0.34 + smoothBass * 0.12), c: isLight ? "rgba(255,158,196,0.13)" : "rgba(180,210,255,0.08)" },
+    ];
+    for (const o of orbs) {
+      const g = ctx.createRadialGradient(o.cx, o.cy, 0, o.cx, o.cy, o.r);
+      g.addColorStop(0, o.c);
+      g.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(o.cx, o.cy, o.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (style === "sakura") {
+    // 物理飘落樱花花瓣
+    const wind = 1 + smoothBass * 0.7;
+    for (const p of ambientPools.sakura) {
+      p.swayPhase += dt * 1.4;
+      p.rot += p.rotSpd * dt;
+      p.flip += p.flipSpd * dt;
+      p.x += (p.vx * wind + Math.sin(p.swayPhase) * p.swayAmp) * dt;
+      p.y += p.vy * (0.9 + smoothBass * 0.25) * dt;
+      if (p.y > h + 24 || p.x > w + 32) {
+        p.x = Math.random() * (w + 140) - 140;
+        p.y = -18 - Math.random() * 40;
       }
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.rot);
+      const scaleY = 0.45 + 0.55 * Math.abs(Math.cos(p.flip));
+      ctx.scale(1, scaleY);
+      const s = p.size;
+      const g = ctx.createLinearGradient(-s, -s, s, s);
+      if (isLight) {
+        g.addColorStop(0, `rgba(244, 152, 184, ${p.alpha})`);
+        g.addColorStop(1, `rgba(255, 214, 228, ${p.alpha * 0.85})`);
+      } else {
+        g.addColorStop(0, `rgba(255, 214, 232, ${p.alpha})`);
+        g.addColorStop(1, `rgba(244, 143, 177, ${p.alpha * 0.65})`);
+      }
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.moveTo(0, -s * 0.75);
+      ctx.bezierCurveTo(s * 0.85, -s * 0.95, s * 1.05, s * 0.35, 0, s * 0.9);
+      ctx.bezierCurveTo(-s * 1.05, s * 0.35, -s * 0.85, -s * 0.95, 0, -s * 0.75);
+      ctx.fill();
+      ctx.restore();
+    }
+  } else if (style === "rain") {
+    // 远景失焦光斑
+    for (const bk of ambientPools.rainBokeh) {
+      const pulse = 0.75 + 0.25 * Math.sin(ambientPhase * 0.6 + bk.phase) + smoothBass * 0.22;
+      const g = ctx.createRadialGradient(bk.x, bk.y, 0, bk.x, bk.y, bk.r);
+      const col = bk.warm
+        ? isLight ? `rgba(218, 172, 126, ${0.1 * pulse})` : `rgba(226, 162, 96, ${0.09 * pulse})`
+        : isLight ? `rgba(128, 162, 194, ${0.1 * pulse})` : `rgba(88, 152, 206, ${0.1 * pulse})`;
+      g.addColorStop(0, col);
+      g.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(bk.x, bk.y, bk.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // 斜落细雨丝
+    ctx.lineCap = "round";
+    ctx.lineWidth = 1;
+    for (const d of ambientPools.rainDrops) {
+      d.x -= d.spd * 0.16 * dt;
+      d.y += d.spd * dt;
+      if (d.y > h + 40 || d.x < -30) {
+        d.x = Math.random() * (w + 160);
+        d.y = -30 - Math.random() * 80;
+      }
+      ctx.strokeStyle = isLight
+        ? `rgba(74, 102, 128, ${d.alpha})`
+        : `rgba(198, 224, 246, ${d.alpha})`;
+      ctx.beginPath();
+      ctx.moveTo(d.x, d.y);
+      ctx.lineTo(d.x - d.len * 0.16, d.y + d.len);
+      ctx.stroke();
+    }
+    // 玻璃窗面慢滑水珠
+    for (const b of ambientPools.rainBeads) {
+      b.pauseT -= dt;
+      if (b.pauseT <= 0) {
+        b.y += b.spd * dt;
+        if (Math.random() < 0.015) b.pauseT = 0.6 + Math.random() * 1.4;
+      }
+      if (b.y > h + 16) {
+        b.y = -10;
+        b.x = Math.random() * w;
+      }
+      ctx.fillStyle = isLight
+        ? `rgba(96, 124, 150, ${b.alpha * 0.75})`
+        : `rgba(218, 236, 250, ${b.alpha})`;
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (style === "vinyl") {
+    // 暖金暗房聚光束与空气浮尘
+    const beam = ctx.createRadialGradient(w * 0.26, 0, 10, w * 0.26, h * 0.45, Math.max(w, h) * 0.55);
+    beam.addColorStop(0, isLight ? `rgba(218, 178, 118, ${0.14 + smoothBass * 0.06})` : `rgba(232, 188, 122, ${0.12 + smoothBass * 0.08})`);
+    beam.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = beam;
+    ctx.fillRect(0, 0, w, h);
+
+    for (const pt of ambientPools.vinylDust) {
+      pt.x += (pt.vx + Math.sin(ambientPhase * 0.7 + pt.phase) * 5) * dt;
+      pt.y += pt.vy * dt;
+      if (pt.y < -10) { pt.y = h + 8; pt.x = Math.random() * w; }
+      if (pt.x < -10) pt.x = w + 8;
+      if (pt.x > w + 10) pt.x = -8;
+      const a = (0.16 + 0.24 * (0.5 + 0.5 * Math.sin(ambientPhase * 1.4 + pt.phase))) * (1 + smoothBass * 0.6);
+      ctx.fillStyle = isLight ? `rgba(148, 114, 72, ${a})` : `rgba(246, 224, 182, ${a})`;
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, pt.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (style === "aurora") {
+    // 极夜微闪星尘
+    for (const st of ambientPools.auroraStars) {
+      const tw = 0.25 + 0.75 * (0.5 + 0.5 * Math.sin(ambientPhase * st.spd + st.phase));
+      ctx.fillStyle = isLight
+        ? `rgba(74, 118, 168, ${tw * 0.28})`
+        : `rgba(226, 244, 255, ${tw * 0.55})`;
+      ctx.beginPath();
+      ctx.arc(st.x, st.y, st.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // 三层音频共振极光丝绸帷幕
+    const ribbons = isLight
+      ? [
+          { yBase: 0.3, amp: 34, freq: 0.0042, spd: 0.45, c1: "rgba(56, 189, 178, 0.22)", c2: "rgba(99, 102, 241, 0.04)" },
+          { yBase: 0.46, amp: 42, freq: 0.0033, spd: -0.34, c1: "rgba(129, 140, 248, 0.2)", c2: "rgba(192, 132, 252, 0.03)" },
+          { yBase: 0.62, amp: 28, freq: 0.005, spd: 0.55, c1: "rgba(56, 189, 248, 0.16)", c2: "rgba(56, 189, 178, 0.02)" },
+        ]
+      : [
+          { yBase: 0.28, amp: 38, freq: 0.004, spd: 0.45, c1: "rgba(45, 212, 191, 0.26)", c2: "rgba(45, 212, 191, 0)" },
+          { yBase: 0.45, amp: 46, freq: 0.0032, spd: -0.36, c1: "rgba(129, 140, 248, 0.24)", c2: "rgba(129, 140, 248, 0)" },
+          { yBase: 0.6, amp: 34, freq: 0.0048, spd: 0.52, c1: "rgba(192, 132, 252, 0.2)", c2: "rgba(192, 132, 252, 0)" },
+        ];
+    const stepX = Math.max(18, Math.floor(w / 44));
+    for (let rIdx = 0; rIdx < ribbons.length; rIdx++) {
+      const rb = ribbons[rIdx];
+      const baseY = h * rb.yBase;
+      const bandH = h * (0.28 + smoothBass * 0.14);
+      const grad = ctx.createLinearGradient(0, baseY - bandH * 0.5, 0, baseY + bandH);
+      grad.addColorStop(0, "rgba(0,0,0,0)");
+      grad.addColorStop(0.38, rb.c1);
+      grad.addColorStop(1, rb.c2);
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(0, h);
+      for (let x = 0; x <= w + stepX; x += stepX) {
+        const binIdx = freqData ? Math.min(freqData.length - 1, Math.floor((x / Math.max(1, w)) * 28) + rIdx * 4) : 0;
+        const spec = freqData && !audio.paused ? freqData[binIdx] / 255 : 0;
+        const y =
+          baseY +
+          Math.sin(x * rb.freq + ambientPhase * rb.spd + rIdx * 1.4) * (rb.amp + smoothBass * 32) +
+          Math.cos(x * rb.freq * 1.7 - ambientPhase * rb.spd * 0.8) * 14 -
+          spec * 44;
+        ctx.lineTo(x, y);
+      }
+      ctx.lineTo(w, h);
+      ctx.closePath();
+      ctx.fill();
     }
   }
 
-  const color = getComputedStyle(document.documentElement).getPropertyValue("--text").trim() || "#fafafa";
-  const count = 42;
-  const gap = 4;
-  const bw = (w - gap * (count - 1)) / count;
-  ctx.fillStyle = color;
-  for (let i = 0; i < count; i++) {
-    const v = freqData ? freqData[i] / 255 : 0.04;
-    const bh = Math.max(3, v * (h - 6));
-    ctx.globalAlpha = 0.28 + v * 0.72;
-    ctx.beginPath();
-    ctx.roundRect(i * (bw + gap), (h - bh) / 2, bw, bh, 3);
-    ctx.fill();
-  }
-  ctx.globalAlpha = 1;
-
-  // 暂停且柱子衰减归零后自动休眠，重新播放时由 play 事件唤醒
-  if (!audio.paused || hasEnergy) {
-    waveRafId = requestAnimationFrame(drawStageWave);
-  }
+  waveRafId = requestAnimationFrame(drawStageAmbient);
 }
+
+document.addEventListener("visibilitychange", syncStageWaveLoop);
 
 // 主题 / 舞台风格 / 均衡器
 function applyTheme(theme, persist = true) {
@@ -365,11 +639,11 @@ function applyTheme(theme, persist = true) {
 }
 
 function applyStageStyle(style, persist = true) {
-  const valid = ["modern", "vinyl", "wave", "lyric"];
-  state.stageStyle = valid.includes(style) ? style : "modern";
+  const valid = ["fluid", "sakura", "rain", "vinyl", "aurora"];
+  state.stageStyle = valid.includes(style) ? style : "fluid";
   document.documentElement.setAttribute("data-stage-style", state.stageStyle);
   const lbl = document.getElementById("stage-style-label");
-  if (lbl) lbl.textContent = STAGE_STYLE_LABELS[state.stageStyle] || "现代封面";
+  if (lbl) lbl.textContent = STAGE_STYLE_LABELS[state.stageStyle] || "流光流体";
   document.querySelectorAll("[data-stage-pick]").forEach((el) => {
     el.classList.toggle("active", el.dataset.stagePick === state.stageStyle);
   });
@@ -378,16 +652,27 @@ function applyStageStyle(style, persist = true) {
 }
 
 let fadeRafId = 0;
-function cancelAudioFade() {
+let fadeSessionId = 0;
+let isFadingOut = false;
+
+function cancelAudioFade(restoreVolume = false) {
+  fadeSessionId += 1;
+  isFadingOut = false;
   if (fadeRafId) {
     cancelAnimationFrame(fadeRafId);
     fadeRafId = 0;
   }
+  if (restoreVolume && !audio.muted) {
+    audio.volume = state.volume;
+  }
 }
-function fadeAudioTo(targetVol, durationMs = 260, onDone = null) {
-  cancelAudioFade();
+function fadeAudioTo(targetVol, durationMs = 260, onDone = null, fadingOut = false) {
+  cancelAudioFade(false);
+  const myFade = fadeSessionId;
+  isFadingOut = Boolean(fadingOut);
   const clamped = Math.max(0, Math.min(1, Number(targetVol) || 0));
   if (!state.crossfade || audio.muted || durationMs <= 0) {
+    isFadingOut = false;
     if (!audio.muted) audio.volume = clamped;
     if (onDone) onDone();
     return;
@@ -395,13 +680,15 @@ function fadeAudioTo(targetVol, durationMs = 260, onDone = null) {
   const startVol = audio.volume;
   const startTime = performance.now();
   const step = (now) => {
+    if (myFade !== fadeSessionId) return;
     const t = Math.min(1, (now - startTime) / durationMs);
     audio.volume = Math.max(0, Math.min(1, startVol + (clamped - startVol) * t));
     if (t < 1) {
       fadeRafId = requestAnimationFrame(step);
     } else {
       fadeRafId = 0;
-      if (onDone) onDone();
+      isFadingOut = false;
+      if (myFade === fadeSessionId && onDone) onDone();
     }
   };
   fadeRafId = requestAnimationFrame(step);
@@ -433,8 +720,14 @@ function applyEq(preset, persist = true) {
   if (persist) window.api.saveState({ eqPreset: state.eqPreset });
 }
 
-// 导航视图切换（搜索结果独立，记录进入搜索前的页面便于返回）
+// 导航视图切换（切换页面时若全屏播放页处于展开态则自动收起，避免遮挡目标页面）
 function switchView(name) {
+  if (typeof window.setStageOverlayOpen === "function") {
+    const stEl = document.getElementById("stage-overlay");
+    if (stEl && !stEl.classList.contains("hidden")) {
+      window.setStageOverlayOpen(false);
+    }
+  }
   if (name === "search" && state.currentView !== "search") {
     state.prevViewBeforeSearch = state.currentView || "daily";
   }
@@ -767,6 +1060,22 @@ function setPlayButtonState({ playing, loading }) {
   document.getElementById("disc-box").classList.toggle("spinning", playing && !loading);
 }
 
+function syncStageBackdropArt(url) {
+  const bgA = document.getElementById("stage-bg-a");
+  const bgB = document.getElementById("stage-bg-b");
+  const glow = document.querySelector(".disc-glow");
+  if (url) {
+    const cssUrl = `url("${String(url).replace(/"/g, '\\"')}")`;
+    if (bgA) { bgA.style.backgroundImage = cssUrl; bgA.classList.add("has-art"); }
+    if (bgB) { bgB.style.backgroundImage = cssUrl; bgB.classList.add("has-art"); }
+    if (glow) { glow.style.backgroundImage = cssUrl; glow.classList.add("has-art"); }
+  } else {
+    if (bgA) { bgA.style.backgroundImage = ""; bgA.classList.remove("has-art"); }
+    if (bgB) { bgB.style.backgroundImage = ""; bgB.classList.remove("has-art"); }
+    if (glow) { glow.style.backgroundImage = ""; glow.classList.remove("has-art"); }
+  }
+}
+
 function setCoverImg(imgEl, url) {
   if (url) {
     imgEl.onload = () => imgEl.classList.add("loaded");
@@ -775,6 +1084,9 @@ function setCoverImg(imgEl, url) {
   } else {
     imgEl.removeAttribute("src");
     imgEl.classList.remove("loaded");
+  }
+  if (imgEl && imgEl.id === "stage-cover") {
+    syncStageBackdropArt(url);
   }
 }
 
@@ -823,6 +1135,7 @@ async function playQueueIndex(index, resumeTime = 0, isAutoRetry = false, fromAu
   const song = state.queue[index];
   if (!song) return;
   const session = ++playSessionId;
+  cancelAudioFade(true); // 切歌立即取消任何进行中的暂停淡出，防止误停新歌或拉低音量
   isSeeking = false; // 切歌立刻复位拖动锁，防止拖动中途切歌导致进度条永久卡死
   if (!isAutoRetry) state.streamRetryCount = 0;
   if (!fromAutoNext && !isAutoRetry) state.consecutiveFailSkips = 0;
@@ -855,8 +1168,15 @@ async function playQueueIndex(index, resumeTime = 0, isAutoRetry = false, fromAu
     lastTime: Math.floor(resumeTime || 0),
   });
 
-  // 异步拉取评论计数（如果评论抽屉已打开则同步刷新该曲评论）
-  loadCommentsForSong(song, 1, false);
+  // 仅当评论抽屉处于展开状态时才立刻拉取新歌评论，避免后台切歌频繁请求触发接口限流
+  state.commentSongKey = "";
+  state.commentHotPage = 1;
+  state.commentNewPage = 1;
+  state.commentData = { total: 0, hasMore: false, hasMoreHot: false, hotComments: [], comments: [] };
+  const cmtDrawerEl = document.getElementById("comments-drawer");
+  if (cmtDrawerEl && !cmtDrawerEl.classList.contains("hidden") && typeof window.loadCommentsForSong === "function") {
+    window.loadCommentsForSong(song, 1, false, "all");
+  }
 
   // 异步拉取精准歌词并自动补全缺失的高清封面（同时回写到歌单与收藏）
   state.lyrics = [];
@@ -2218,7 +2538,7 @@ function bindEvents() {
     closeAllBarPopovers(stageStylePopover);
     const isHidden = stageStylePopover.classList.toggle("hidden");
     stageStyleToggleBtn.classList.toggle("active", !isHidden);
-    if (!isHidden) positionPopoverAbove(stageStylePopover, stageStyleToggleBtn, 210);
+    if (!isHidden) positionPopoverAbove(stageStylePopover, stageStyleToggleBtn, 238);
   });
 
   document.querySelectorAll("[data-stage-pick]").forEach((btn) => {
@@ -2286,21 +2606,28 @@ function bindEvents() {
     });
   });
 
-  // 队列抽屉（与评论抽屉互斥）
+  // 队列抽屉（与评论抽屉互斥，并同步底栏按钮激活态）
   const drawer = document.getElementById("queue-drawer");
-  document.getElementById("queue-toggle-btn").addEventListener("click", () => {
-    const isHidden = drawer.classList.toggle("hidden");
-    if (!isHidden) document.getElementById("comments-drawer").classList.add("hidden");
-  });
-  document.getElementById("drawer-close-btn").addEventListener("click", () => drawer.classList.add("hidden"));
+  const queueToggleBtn = document.getElementById("queue-toggle-btn");
+  const setQueueDrawerOpen = (open) => {
+    drawer.classList.toggle("hidden", !open);
+    queueToggleBtn.classList.toggle("active", open);
+    if (open) {
+      document.getElementById("comments-drawer").classList.add("hidden");
+      document.getElementById("comment-toggle-btn").classList.remove("active");
+    }
+  };
+  queueToggleBtn.addEventListener("click", () => setQueueDrawerOpen(drawer.classList.contains("hidden")));
+  document.getElementById("drawer-close-btn").addEventListener("click", () => setQueueDrawerOpen(false));
   document.getElementById("drawer-clear-btn").addEventListener("click", () => {
     state.queue = [];
     state.currentIndex = -1;
     renderQueueDrawer();
+    saveStateDebounced({ lastQueue: [], lastIndex: -1, lastTime: 0 });
     showToast("已清空队列");
   });
 
-  // 播控栏（支持柔和淡入淡出）
+  // 播控栏（支持柔和淡入淡出，彻底防止连点淡出竞态）
   document.getElementById("play-btn").addEventListener("click", () => {
     if (!audio.src) {
       if (state.currentIndex >= 0 && state.queue[state.currentIndex]) {
@@ -2319,20 +2646,27 @@ function bindEvents() {
       return;
     }
     ensureAudioGraph();
-    if (audio.paused) {
+    if (audio.paused || isFadingOut) {
       if (state.crossfade && !audio.muted) {
-        cancelAudioFade();
-        audio.volume = 0.05;
-        audio.play().then(() => fadeAudioTo(state.volume, 240)).catch(() => {});
+        cancelAudioFade(false);
+        if (audio.paused) audio.volume = 0.05;
+        audio.play().then(() => fadeAudioTo(state.volume, 240, null, false)).catch(() => {});
       } else {
+        cancelAudioFade(true);
         audio.play().catch(() => {});
       }
     } else if (state.crossfade && !audio.muted) {
-      fadeAudioTo(0.02, 200, () => {
-        audio.pause();
-        audio.volume = state.volume;
-      });
+      fadeAudioTo(
+        0.02,
+        200,
+        () => {
+          audio.pause();
+          audio.volume = state.volume;
+        },
+        true
+      );
     } else {
+      cancelAudioFade(true);
       audio.pause();
     }
   });
@@ -2393,11 +2727,10 @@ function bindEvents() {
     saveStateDebounced({ volume: v });
   });
   document.getElementById("mute-btn").addEventListener("click", () => {
+    cancelAudioFade(false);
     if (audio.muted || audio.volume === 0) {
       audio.muted = false;
-      if (audio.volume === 0) {
-        audio.volume = state.volume > 0 ? state.volume : 0.6;
-      }
+      audio.volume = state.volume > 0 ? state.volume : 0.6;
     } else {
       audio.muted = true;
     }
@@ -2413,6 +2746,7 @@ function bindEvents() {
     syncStageWaveLoop();
     if (open) requestAnimationFrame(() => scrollActiveLyricIntoView(false));
   };
+  window.setStageOverlayOpen = setStageOpen;
   const toggleStage = () => setStageOpen(stage.classList.contains("hidden"));
   document.getElementById("open-stage-btn").addEventListener("click", toggleStage);
   document.getElementById("open-stage-text").addEventListener("click", toggleStage);
@@ -2556,7 +2890,7 @@ function bindEvents() {
       showToast(`音量 ${Math.round(audio.volume * 100)}%`);
     } else if (e.key === "Escape") {
       setStageOpen(false);
-      drawer.classList.add("hidden");
+      setQueueDrawerOpen(false);
       closeAllBarPopovers();
       closeImportPlModal();
       closeReplaceSrcModal();
@@ -2566,6 +2900,7 @@ function bindEvents() {
       document.getElementById("updater-modal").classList.add("hidden");
       document.getElementById("admin-auth-modal").classList.add("hidden");
       document.getElementById("comments-drawer").classList.add("hidden");
+      document.getElementById("comment-toggle-btn").classList.remove("active");
     }
     // 隐藏管理员暗号快捷键：Ctrl + Shift + Alt + M（同样需密码校验）
     if (e.ctrlKey && e.shiftKey && e.altKey && e.key.toLowerCase() === "m") {
@@ -2684,33 +3019,28 @@ function bindEvents() {
     }
   });
 
-  // 歌曲评论区交互（精彩热评 / 最新评论 / 点赞 / 发评持久化）
+  // 歌曲评论区交互（热评与最新均支持无限滚动加载全部评论 / 点赞局部更新 / 发评持久化）
   const commentsDrawer = document.getElementById("comments-drawer");
   const commentToggleBtn = document.getElementById("comment-toggle-btn");
-  const commentCountBadge = document.getElementById("comment-count-badge");
   const cmtTabHot = document.getElementById("cmt-tab-hot");
   const cmtTabNew = document.getElementById("cmt-tab-new");
   const commentsListEl = document.getElementById("comments-list");
   const commentInput = document.getElementById("comment-input");
   let commentReqSeq = 0;
+  let commentLoadingMore = false;
   let activeCommentSong = null;
 
-  const formatCommentCount = (n) => {
-    if (!n || n <= 0) return "";
-    if (n > 99) return "99+";
-    return String(n);
-  };
   const commentBucketKey = (song) => (song ? `${song.title || ""}::${song.artist || ""}` : "");
 
-  const updateCommentBadge = (total) => {
-    const txt = formatCommentCount(total);
-    commentCountBadge.textContent = txt;
-    commentCountBadge.classList.toggle("hidden", !txt);
+  const setCommentsDrawerOpen = (open) => {
+    commentsDrawer.classList.toggle("hidden", !open);
+    commentToggleBtn.classList.toggle("active", open);
   };
 
   const THUMB_SVG = `<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3zM7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3"/></svg>`;
 
-  const renderCommentsList = () => {
+  const renderCommentsList = (keepScroll = false) => {
+    const prevScrollTop = keepScroll ? commentsListEl.scrollTop : 0;
     const song = activeCommentSong || state.currentSong;
     if (!song) {
       commentsListEl.innerHTML = `<div class="empty-box" style="padding:48px 16px;">播放任意歌曲即可浏览与发表评论</div>`;
@@ -2718,17 +3048,13 @@ function bindEvents() {
     }
     const bKey = commentBucketKey(song);
     const localList = Array.isArray(state.userComments[bKey]) ? state.userComments[bKey] : [];
-    const remoteList =
-      state.commentTab === "hot"
-        ? state.commentData.hotComments && state.commentData.hotComments.length
-          ? state.commentData.hotComments
-          : state.commentData.comments || []
-        : state.commentData.comments || [];
+    const hasHotList = Array.isArray(state.commentData.hotComments) && state.commentData.hotComments.length > 0;
+    const isShowingHot = state.commentTab === "hot" && hasHotList;
+    const remoteList = isShowingHot ? state.commentData.hotComments : state.commentData.comments || [];
 
     const totalAll = (state.commentData.total || 0) + localList.length;
     document.getElementById("comments-title").textContent = song.title || "评论";
     document.getElementById("comments-sub").textContent = `${song.artist || "未知歌手"} · ${totalAll} 条`;
-    updateCommentBadge(totalAll);
 
     const merged = [...localList, ...remoteList];
     if (!merged.length) {
@@ -2771,12 +3097,45 @@ function bindEvents() {
       })
       .join("");
 
-    const moreHtml =
-      state.commentTab === "new" && state.commentData.hasMore
-        ? `<button id="cmt-load-more-btn" class="glass-btn" style="width:100%;height:30px;margin:8px 0;font-size:11.5px;">加载更多</button>`
-        : "";
-    commentsListEl.innerHTML = html + moreHtml;
+    const canLoadMore = isShowingHot ? state.commentData.hasMoreHot : state.commentData.hasMore;
+    let footHtml = "";
+    if (commentLoadingMore) {
+      footHtml = `<div class="cmt-more-bar"><span class="cmt-more-hint">正在加载更多评论...</span></div>`;
+    } else if (canLoadMore) {
+      footHtml = `<div class="cmt-more-bar"><button id="cmt-load-more-btn" class="glass-btn mini-btn" style="width:100%;">加载更多评论</button></div>`;
+    } else if (isShowingHot && (state.commentData.total > remoteList.length || state.commentData.hasMore)) {
+      footHtml = `<div class="cmt-more-bar"><button id="cmt-switch-all-btn" class="glass-btn mini-btn" style="width:100%;">查看全部 ${state.commentData.total || ""} 条最新评论 →</button></div>`;
+    } else {
+      footHtml = `<div class="cmt-more-bar"><span class="cmt-more-hint">已加载全部评论</span></div>`;
+    }
+    commentsListEl.innerHTML = html + footHtml;
+    if (keepScroll) {
+      commentsListEl.scrollTop = prevScrollTop;
+    }
   };
+
+  const loadMoreComments = () => {
+    const song = activeCommentSong || state.currentSong;
+    if (!song || commentLoadingMore) return;
+    const hasHotList = Array.isArray(state.commentData.hotComments) && state.commentData.hotComments.length > 0;
+    const isShowingHot = state.commentTab === "hot" && hasHotList;
+    if (isShowingHot) {
+      if (!state.commentData.hasMoreHot) return;
+      loadCommentsForSong(song, state.commentHotPage + 1, true, "hot");
+    } else {
+      if (!state.commentData.hasMore) return;
+      loadCommentsForSong(song, state.commentNewPage + 1, true, "new");
+    }
+  };
+
+  // 滚到底部自动加载下一页，无需手动反复点击
+  commentsListEl.addEventListener("scroll", () => {
+    if (commentLoadingMore || commentsDrawer.classList.contains("hidden")) return;
+    const remain = commentsListEl.scrollHeight - commentsListEl.scrollTop - commentsListEl.clientHeight;
+    if (remain <= 140) {
+      loadMoreComments();
+    }
+  });
 
   // 评论区事件委托（点赞局部更新零闪烁、不丢滚动位置）
   commentsListEl.addEventListener("click", (e) => {
@@ -2814,92 +3173,126 @@ function bindEvents() {
       const cid = delBtn.dataset.cid;
       state.userComments[bKey] = (state.userComments[bKey] || []).filter((x) => x.id !== cid);
       saveStateDebounced({ userComments: state.userComments });
-      renderCommentsList();
+      renderCommentsList(true);
       showToast("已删除评论");
       return;
     }
 
     if (e.target.closest("#cmt-load-more-btn")) {
-      loadCommentsForSong(song, state.commentPage + 1, true);
+      loadMoreComments();
+      return;
+    }
+
+    if (e.target.closest("#cmt-switch-all-btn")) {
+      state.commentTab = "new";
+      cmtTabNew.classList.add("active");
+      cmtTabHot.classList.remove("active");
+      renderCommentsList(false);
+      commentsListEl.scrollTop = 0;
     }
   });
 
-  window.loadCommentsForSong = async (song, page = 1, append = false) => {
+  window.loadCommentsForSong = async (song, page = 1, append = false, tab = "all") => {
     if (!song) return;
     activeCommentSong = song;
     const reqId = ++commentReqSeq;
     const bKey = commentBucketKey(song);
-    if (page === 1) {
+    if (page === 1 && !append) {
+      commentLoadingMore = false;
       state.commentSongKey = bKey;
-      state.commentPage = 1;
+      state.commentHotPage = 1;
+      state.commentNewPage = 1;
       if (!commentsDrawer.classList.contains("hidden")) {
         commentsListEl.innerHTML = `<div class="empty-box" style="padding:48px 16px;">正在加载歌曲评论...</div>`;
       }
+    } else if (append) {
+      commentLoadingMore = true;
+      renderCommentsList(true);
     }
+
+    let beforeCursor = 0;
+    if (append && tab === "new" && state.commentData.comments && state.commentData.comments.length) {
+      const lastItem = state.commentData.comments[state.commentData.comments.length - 1];
+      beforeCursor = Number(lastItem?.time) || 0;
+    }
+
     try {
-      const res = await window.api.getSongComments(song, page);
+      const res = await window.api.getSongComments(song, page, { tab, before: beforeCursor });
       if (reqId !== commentReqSeq) return;
+      commentLoadingMore = false;
       if (append && page > 1) {
-        state.commentPage = page;
-        state.commentData.comments = (state.commentData.comments || []).concat(res.comments || []);
-        state.commentData.hasMore = Boolean(res.hasMore);
+        if (tab === "hot") {
+          state.commentHotPage = page;
+          const seen = new Set((state.commentData.hotComments || []).map((x) => x.id));
+          const extra = (res?.hotComments || []).filter((x) => x.id && !seen.has(x.id));
+          state.commentData.hotComments = (state.commentData.hotComments || []).concat(extra);
+          state.commentData.hasMoreHot = Boolean(res?.hasMoreHot) && extra.length > 0;
+        } else {
+          state.commentNewPage = page;
+          const seen = new Set((state.commentData.comments || []).map((x) => x.id));
+          const extra = (res?.comments || []).filter((x) => x.id && !seen.has(x.id));
+          state.commentData.comments = (state.commentData.comments || []).concat(extra);
+          state.commentData.hasMore = Boolean(res?.hasMore) && extra.length > 0;
+        }
       } else {
         state.commentData = {
           total: Number(res?.total) || 0,
           hasMore: Boolean(res?.hasMore),
+          hasMoreHot: Boolean(res?.hasMoreHot),
           hotComments: res?.hotComments || [],
           comments: res?.comments || [],
         };
       }
-      const localCount = (state.userComments[bKey] || []).length;
-      updateCommentBadge((state.commentData.total || 0) + localCount);
       if (!commentsDrawer.classList.contains("hidden")) {
-        renderCommentsList();
+        renderCommentsList(append);
       }
     } catch (_) {
       if (reqId !== commentReqSeq) return;
-      if (!commentsDrawer.classList.contains("hidden")) renderCommentsList();
+      commentLoadingMore = false;
+      if (!commentsDrawer.classList.contains("hidden")) renderCommentsList(append);
     }
   };
 
   window.openCommentsForSong = (song) => {
     const target = song || state.currentSong;
     if (!target) return showToast("请先选择或播放一首歌曲");
-    drawer.classList.add("hidden");
-    commentsDrawer.classList.remove("hidden");
+    setQueueDrawerOpen(false);
+    setCommentsDrawerOpen(true);
     const targetKey = commentBucketKey(target);
     if (state.commentSongKey !== targetKey || (!state.commentData.hotComments.length && !state.commentData.comments.length)) {
-      loadCommentsForSong(target, 1, false);
+      loadCommentsForSong(target, 1, false, "all");
     } else {
       activeCommentSong = target;
-      renderCommentsList();
+      renderCommentsList(false);
     }
   };
 
   const toggleCommentsDrawer = () => {
     if (!commentsDrawer.classList.contains("hidden")) {
-      commentsDrawer.classList.add("hidden");
+      setCommentsDrawerOpen(false);
       return;
     }
     openCommentsForSong(state.currentSong);
   };
   commentToggleBtn.addEventListener("click", toggleCommentsDrawer);
-  document.getElementById("comments-close-btn").addEventListener("click", () => commentsDrawer.classList.add("hidden"));
+  document.getElementById("comments-close-btn").addEventListener("click", () => setCommentsDrawerOpen(false));
   document.getElementById("comments-refresh-btn").addEventListener("click", () => {
     const s = activeCommentSong || state.currentSong;
-    if (s) loadCommentsForSong(s, 1, false);
+    if (s) loadCommentsForSong(s, 1, false, "all");
   });
   cmtTabHot.addEventListener("click", () => {
     state.commentTab = "hot";
     cmtTabHot.classList.add("active");
     cmtTabNew.classList.remove("active");
-    renderCommentsList();
+    renderCommentsList(false);
+    commentsListEl.scrollTop = 0;
   });
   cmtTabNew.addEventListener("click", () => {
     state.commentTab = "new";
     cmtTabNew.classList.add("active");
     cmtTabHot.classList.remove("active");
-    renderCommentsList();
+    renderCommentsList(false);
+    commentsListEl.scrollTop = 0;
   });
 
   const submitUserComment = () => {
@@ -2972,10 +3365,15 @@ function bindEvents() {
           });
           updateSleepStatusText();
           if (!audio.paused) {
-            fadeAudioTo(0.02, 450, () => {
-              audio.pause();
-              audio.volume = state.volume;
-            });
+            fadeAudioTo(
+              0.02,
+              450,
+              () => {
+                audio.pause();
+                audio.volume = state.volume;
+              },
+              true
+            );
           }
           showToast("睡眠定时已到，已自动暂停播放");
         } else {
@@ -3357,7 +3755,7 @@ async function bootstrap() {
   updateModeIcon();
 
   applyTheme(saved.theme || "dark", false);
-  applyStageStyle(saved.stageStyle || "modern", false);
+  applyStageStyle(saved.stageStyle || "fluid", false);
   applyEq(saved.eqPreset || "flat", false);
   applyPlaybackRate(state.playbackRate, false);
 

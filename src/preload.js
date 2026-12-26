@@ -61,7 +61,7 @@ contextBridge.exposeInMainWorld("api", {
   getPlayUrl: (musicItem, quality, opts) => ipcRenderer.invoke("music:play-url", musicItem, quality, opts),
   prefetchPlayUrl: (musicItem, quality) => ipcRenderer.invoke("music:prefetch-url", musicItem, quality),
   getLyric: (musicItem) => ipcRenderer.invoke("music:lyric", musicItem),
-  getSongComments: (musicItem, page) => ipcRenderer.invoke("music:comments", musicItem, page),
+  getSongComments: (musicItem, page, opts) => ipcRenderer.invoke("music:comments", musicItem, page, opts),
   getDiscoverCharts: () => ipcRenderer.invoke("music:discover-charts"),
   getDiscoverChartSongs: (mode, pluginId, chartItem) =>
     ipcRenderer.invoke("music:discover-chart-songs", mode, pluginId, chartItem),

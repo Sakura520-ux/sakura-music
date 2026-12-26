@@ -2587,10 +2587,10 @@ class PluginManager {
     );
   }
 
-  // 获取歌曲精彩热评与最新评论（自动精准匹配原曲 ID，适配全平台歌曲）
-  async getSongComments(song, page = 1, limit = 20) {
+  // 获取歌曲精彩热评与最新评论（支持热评独立翻页 + before 游标无限翻看全部评论）
+  async getSongComments(song, page = 1, limit = 30, opts = {}) {
     if (!song || !song.title) {
-      return { total: 0, hasMore: false, hotComments: [], comments: [] };
+      return { total: 0, hasMore: false, hasMoreHot: false, hotComments: [], comments: [] };
     }
 
     const cacheKey = `${song.title}::${song.artist || ""}`;
@@ -2602,36 +2602,31 @@ class PluginManager {
       wyId = this.commentSongIdCache.get(cacheKey);
     } else {
       const cleanTitle = String(song.title || "").trim();
+      const stripParens = cleanTitle.replace(/[\(\[（【].*?[\)\]）】]/g, "").trim();
       const cleanArtist = String(song.artist || "")
         .replace(/未知歌手|本地音频/g, "")
         .split(/[\/,、&]/)[0]
         .trim();
-      const q = cleanArtist ? `${cleanTitle} ${cleanArtist}` : cleanTitle;
-      try {
-        const res = await searchForLxSource("wy", q, 1);
-        const best = pickBestCandidate(song, res?.data || []);
-        if (best && /^\d{4,}$/.test(String(best.id || ""))) {
-          wyId = String(best.id);
-          this.commentSongIdCache.set(cacheKey, wyId);
-        }
-      } catch (_) {}
+      const queries = [
+        cleanArtist ? `${cleanTitle} ${cleanArtist}` : cleanTitle,
+        stripParens && stripParens !== cleanTitle ? (cleanArtist ? `${stripParens} ${cleanArtist}` : stripParens) : "",
+      ].filter(Boolean);
+      for (const q of queries) {
+        try {
+          const res = await searchForLxSource("wy", q, 1);
+          const best = pickBestCandidate(song, res?.data || []);
+          if (best && /^\d{4,}$/.test(String(best.id || ""))) {
+            wyId = String(best.id);
+            this.commentSongIdCache.set(cacheKey, wyId);
+            break;
+          }
+        } catch (_) {}
+      }
     }
 
     if (!wyId) {
-      return { total: 0, hasMore: false, hotComments: [], comments: [] };
+      return { total: 0, hasMore: false, hasMoreHot: false, hotComments: [], comments: [] };
     }
-
-    const offset = Math.max(0, (Number(page) - 1) * limit);
-    const data = (
-      await axios.get(`https://music.163.com/api/v1/resource/comments/R_SO_4_${wyId}`, {
-        params: { limit, offset },
-        headers: {
-          referer: "https://music.163.com/",
-          "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-        },
-        timeout: 10000,
-      })
-    ).data;
 
     const mapComment = (c) => {
       const replied =
@@ -2646,6 +2641,7 @@ class PluginManager {
         user: c.user?.nickname || "云端乐迷",
         avatar: fixImg(c.user?.avatarUrl || ""),
         content: String(c.content || "").trim(),
+        time: Number(c.time) || 0,
         timeStr: c.timeStr || (c.time ? dayjs(c.time).format("YYYY-MM-DD") : ""),
         likedCount: Number(c.likedCount) || 0,
         ip: c.ipLocation?.location || "",
@@ -2653,11 +2649,59 @@ class PluginManager {
       };
     };
 
+    const reqHeaders = {
+      referer: "https://music.163.com/",
+      "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+    };
+    const safeLimit = Math.min(50, Math.max(10, Number(limit) || 30));
+    const safePage = Math.max(1, Number(page) || 1);
+    const tab = String(opts?.tab || "all");
+
+    // 热评独立翻页接口（可完整翻看所有热门评论）
+    if (tab === "hot" && safePage > 1) {
+      const offset = (safePage - 1) * safeLimit;
+      const data = (
+        await axios.get(`https://music.163.com/api/v1/resource/hotcomments/R_SO_4_${wyId}`, {
+          params: { limit: safeLimit, offset },
+          headers: reqHeaders,
+          timeout: 10000,
+        })
+      ).data;
+      const hotList = (data?.hotComments || []).map(mapComment);
+      return {
+        total: Number(data?.total) || 0,
+        hasMore: false,
+        hasMoreHot: Boolean(data?.hasMore) && hotList.length > 0,
+        hotComments: hotList,
+        comments: [],
+        matchedSongId: wyId,
+      };
+    }
+
+    // 最新评论：优先使用 before 时间戳游标实现无上限翻页
+    const beforeCursor = Number(opts?.before) || 0;
+    const params =
+      safePage > 1 && beforeCursor > 0
+        ? { limit: safeLimit, offset: 0, before: beforeCursor }
+        : { limit: safeLimit, offset: (safePage - 1) * safeLimit };
+
+    const data = (
+      await axios.get(`https://music.163.com/api/v1/resource/comments/R_SO_4_${wyId}`, {
+        params,
+        headers: reqHeaders,
+        timeout: 10000,
+      })
+    ).data;
+
+    const list = (data?.comments || []).map(mapComment);
+    const hotList = safePage === 1 ? (data?.hotComments || []).map(mapComment) : [];
+    const totalCount = Number(data?.total) || 0;
     return {
-      total: Number(data?.total) || 0,
-      hasMore: Boolean(data?.more),
-      hotComments: page === 1 ? (data?.hotComments || []).map(mapComment) : [],
-      comments: (data?.comments || []).map(mapComment),
+      total: totalCount,
+      hasMore: Boolean(data?.more) && list.length > 0,
+      hasMoreHot: safePage === 1 ? Boolean(data?.moreHot) || hotList.length >= 15 : false,
+      hotComments: hotList,
+      comments: list,
       matchedSongId: wyId,
     };
   }
