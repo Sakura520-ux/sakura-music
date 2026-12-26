@@ -1,11 +1,38 @@
 const { contextBridge, ipcRenderer } = require("electron");
 
+// 管理员会话令牌严格封存在隔离 preload 闭包内，渲染页面 JS 无法读取或伪造
+let _adminSessionToken = "";
+
 contextBridge.exposeInMainWorld("api", {
   // 窗口控制
   winMinimize: () => ipcRenderer.send("win:minimize"),
   winMaximize: () => ipcRenderer.send("win:maximize"),
   winClose: () => ipcRenderer.send("win:close"),
   onWinMaximized: (cb) => ipcRenderer.on("win:maximized", (_, isMax) => cb(isMax)),
+
+  // 管理员高强度认证（主进程 PBKDF2 慢哈希 + 防爆破锁定 + 会话令牌隔离）
+  adminUnlock: async (password) => {
+    const res = await ipcRenderer.invoke("admin:unlock", String(password || ""));
+    if (res && res.ok && res.token) {
+      _adminSessionToken = res.token;
+      return { ok: true };
+    }
+    _adminSessionToken = "";
+    return {
+      ok: false,
+      error: (res && res.error) || "密码错误，请重新输入",
+      lockedSeconds: (res && res.lockedSeconds) || 0,
+    };
+  },
+  adminLock: async () => {
+    _adminSessionToken = "";
+    return ipcRenderer.invoke("admin:lock");
+  },
+  adminStatus: async () => {
+    const ok = await ipcRenderer.invoke("admin:status", _adminSessionToken);
+    if (!ok) _adminSessionToken = "";
+    return Boolean(ok);
+  },
 
   // 桌面悬浮歌词 & 任务栏歌词
   toggleDesktopLyric: () => ipcRenderer.invoke("desktop-lyric:toggle"),
@@ -17,17 +44,17 @@ contextBridge.exposeInMainWorld("api", {
   onTaskbarLyricState: (cb) => ipcRenderer.on("taskbar-lyric:state", (_, open) => cb(open)),
   onDesktopLyricControl: (cb) => ipcRenderer.on("desktop-lyric:control", (_, action) => cb(action)),
 
-  // 音乐源脚本管理（普通用户隐藏，管理员暗号开启）
-  listPlugins: () => ipcRenderer.invoke("plugins:list"),
+  // 音乐源脚本管理（主进程强制校验管理员会话令牌）
+  listPlugins: () => ipcRenderer.invoke("plugins:list", _adminSessionToken),
   getManagedStatus: () => ipcRenderer.invoke("plugins:managed-status"),
   getSources: () => ipcRenderer.invoke("plugins:sources"),
   onManagedSourcesUpdated: (cb) => ipcRenderer.on("sources:managed-updated", (_, data) => cb(data)),
-  importPluginFile: () => ipcRenderer.invoke("plugins:import-file"),
-  importPluginUrl: (url) => ipcRenderer.invoke("plugins:import-url", url),
-  removePlugin: (id) => ipcRenderer.invoke("plugins:remove", id),
-  togglePlugin: (id, enabled) => ipcRenderer.invoke("plugins:toggle", id, enabled),
-  updatePluginVars: (id, vars) => ipcRenderer.invoke("plugins:update-vars", id, vars),
-  testPlugin: (id) => ipcRenderer.invoke("plugins:test", id),
+  importPluginFile: () => ipcRenderer.invoke("plugins:import-file", _adminSessionToken),
+  importPluginUrl: (url) => ipcRenderer.invoke("plugins:import-url", url, _adminSessionToken),
+  removePlugin: (id) => ipcRenderer.invoke("plugins:remove", id, _adminSessionToken),
+  togglePlugin: (id, enabled) => ipcRenderer.invoke("plugins:toggle", id, enabled, _adminSessionToken),
+  updatePluginVars: (id, vars) => ipcRenderer.invoke("plugins:update-vars", id, vars, _adminSessionToken),
+  testPlugin: (id) => ipcRenderer.invoke("plugins:test", id, _adminSessionToken),
 
   // 音乐播放与发现
   search: (sourceId, query, page) => ipcRenderer.invoke("music:search", sourceId, query, page),
@@ -58,14 +85,16 @@ contextBridge.exposeInMainWorld("api", {
   importLocalFiles: () => ipcRenderer.invoke("local:import-files"),
   importLocalFolder: () => ipcRenderer.invoke("local:import-folder"),
 
-  // 状态持久化
+  // 状态持久化与歌单备份
   loadState: () => ipcRenderer.invoke("state:load"),
   saveState: (patch) => ipcRenderer.invoke("state:save", patch),
+  exportBackup: () => ipcRenderer.invoke("backup:export"),
+  importBackup: () => ipcRenderer.invoke("backup:import"),
 
-  // 实时推送更新
-  getUpdaterInfo: () => ipcRenderer.invoke("updater:get-info"),
-  saveUpdaterConfig: (cfg) => ipcRenderer.invoke("updater:save-config", cfg),
-  checkForUpdates: (feedUrl) => ipcRenderer.invoke("updater:check", feedUrl),
+  // 实时推送更新（修改推送源地址需主进程管理员令牌鉴权）
+  getUpdaterInfo: () => ipcRenderer.invoke("updater:get-info", _adminSessionToken),
+  saveUpdaterConfig: (cfg) => ipcRenderer.invoke("updater:save-config", cfg, _adminSessionToken),
+  checkForUpdates: (feedUrl) => ipcRenderer.invoke("updater:check", feedUrl, _adminSessionToken),
   downloadUpdate: () => ipcRenderer.invoke("updater:download"),
   installUpdateNow: () => ipcRenderer.invoke("updater:install"),
   onUpdaterStatus: (cb) => ipcRenderer.on("updater:status", (_, data) => cb(data)),

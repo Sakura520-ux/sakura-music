@@ -1,12 +1,13 @@
 {
   "name": "sakura-music-player",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": "Sakura",
   "description": "Sakura — 高端极简黑白桌面音乐播放器（支持 LX Music / MusicFree 音乐源脚本）",
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",
     "build": "electron-builder --win nsis --publish never && node scripts/gen-update-manifest.js",
+    "build:hardened": "node scripts/obfuscate-release.js desktop",
     "build:portable": "electron-builder --win portable --publish never"
   },
   "dependencies": {
@@ -20,11 +21,13 @@
   },
   "devDependencies": {
     "electron": "^33.2.1",
-    "electron-builder": "^25.1.8"
+    "electron-builder": "^25.1.8",
+    "javascript-obfuscator": "^4.1.1"
   },
   "build": {
     "appId": "com.sakura.musicplayer",
     "productName": "Sakura",
+    "asar": true,
     "directories": {
       "output": "dist"
     },

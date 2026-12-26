@@ -130,9 +130,21 @@ html.is-mobile .bar-left #bar-dl-btn,
 html.is-mobile .bar-center #mode-btn,
 html.is-mobile .bar-center #prev-btn,
 html.is-mobile .bar-center .time-readout,
+html.is-mobile .bar-right #stage-style-toggle-btn,
 html.is-mobile .bar-right #quality-toggle-btn,
 html.is-mobile .bar-right #eq-toggle-btn {
   display: none !important;
+}
+html.is-mobile .desktop-only-row {
+  display: none !important;
+}
+html.is-mobile .settings-row {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+html.is-mobile .seg-group {
+  flex-wrap: wrap;
 }
 html.is-mobile .bar-center {
   flex: 0 0 auto;
@@ -203,14 +215,6 @@ html.is-mobile .stage-right {
 }
 html.is-mobile #stage-title {
   font-size: 20px;
-}
-html.is-mobile .stage-bottom-bar {
-  padding: 8px 10px;
-}
-html.is-mobile .stage-tabs {
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 6px;
 }
 
 /* 评论区 & 队列抽屉手机端全宽弹出 */

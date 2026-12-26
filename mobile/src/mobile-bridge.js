@@ -964,12 +964,129 @@
     throw new Error("暂无法识别该链接，支持网易云 / QQ / 酷我公开歌单链接或直接粘贴多行「歌名 - 歌手」");
   }
 
+  // ==================== 移动端高强度管理员认证（PBKDF2 31万轮 + 恒定时间比对 + 防篡改锁定） ====================
+  const ADMIN_PBKDF2_ITERS = 310000;
+  const _AM = new Uint8Array([
+    25, 192, 66, 228, 14, 184, 127, 146, 242, 17, 107, 168, 199, 63, 196, 238,
+    27, 23, 174, 29, 211, 252, 65, 42, 83, 132, 155, 121, 230, 125, 169, 115,
+  ]);
+  const _AS = new Uint8Array([
+    56, 120, 147, 253, 7, 16, 155, 15, 128, 1, 52, 249, 252, 83, 108, 164,
+    167, 34, 241, 143, 200, 119, 179, 108, 228, 21, 190, 173, 58, 179, 130, 212,
+  ]);
+  const _AD = new Uint8Array([
+    43, 178, 117, 138, 31, 105, 114, 251, 32, 203, 101, 99, 167, 174, 95, 241,
+    150, 26, 115, 12, 57, 92, 25, 186, 253, 126, 152, 14, 5, 229, 18, 2,
+  ]);
+  const ADMIN_GATE_KEY = "sakura_admin_gate_v2";
+  const ADMIN_LOCK_LADDER = [0, 0, 0, 30000, 120000, 600000, 1800000];
+  let _mobileAdminUnlocked = false;
+  let _mobileAdminExpireAt = 0;
+
+  function _gateMac(fails, lockUntil) {
+    return md5Hex(`skg2|${fails}|${lockUntil}|${_AM[3]}|${_AM[19]}|${_AM[27]}`);
+  }
+  function _readMobileGate() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(ADMIN_GATE_KEY) || "null");
+      if (!raw) return { fails: 0, lockUntil: 0 };
+      const fails = Number(raw.f) || 0;
+      const lockUntil = Number(raw.u) || 0;
+      if (raw.s !== _gateMac(fails, lockUntil)) {
+        return { fails: 5, lockUntil: Date.now() + 600000 };
+      }
+      return { fails, lockUntil };
+    } catch (_) {
+      return { fails: 0, lockUntil: 0 };
+    }
+  }
+  function _saveMobileGate(st) {
+    try {
+      localStorage.setItem(ADMIN_GATE_KEY, JSON.stringify({
+        f: st.fails,
+        u: st.lockUntil,
+        s: _gateMac(st.fails, st.lockUntil),
+      }));
+    } catch (_) {}
+  }
+  function _isMobileAdminActive() {
+    if (!_mobileAdminUnlocked || Date.now() > _mobileAdminExpireAt) {
+      _mobileAdminUnlocked = false;
+      _mobileAdminExpireAt = 0;
+      return false;
+    }
+    return true;
+  }
+  async function _derivePbkdf2WebCrypto(password, salt) {
+    const enc = new TextEncoder();
+    const keyMat = await crypto.subtle.importKey("raw", enc.encode(password), "PBKDF2", false, ["deriveBits"]);
+    const bits = await crypto.subtle.deriveBits(
+      { name: "PBKDF2", salt, iterations: ADMIN_PBKDF2_ITERS, hash: "SHA-256" },
+      keyMat,
+      256
+    );
+    return new Uint8Array(bits);
+  }
+  async function mobileAdminUnlock(rawPassword) {
+    const st = _readMobileGate();
+    const now = Date.now();
+    if (st.lockUntil > now) {
+      const sec = Math.max(1, Math.ceil((st.lockUntil - now) / 1000));
+      return { ok: false, error: `尝试次数过多，请 ${sec} 秒后再试`, lockedSeconds: sec };
+    }
+    const pwd = typeof rawPassword === "string" ? rawPassword.trim() : "";
+    let matched = false;
+    if (pwd && pwd.length <= 64 && typeof crypto !== "undefined" && crypto.subtle) {
+      const salt = new Uint8Array(32);
+      const expected = new Uint8Array(32);
+      for (let i = 0; i < 32; i++) {
+        salt[i] = _AS[i] ^ _AM[i];
+        expected[i] = _AD[i] ^ _AM[(i * 7 + 3) & 31];
+      }
+      try {
+        const dk = await _derivePbkdf2WebCrypto(pwd, salt);
+        let diff = dk.length ^ expected.length;
+        for (let i = 0; i < expected.length; i++) diff |= dk[i] ^ expected[i];
+        matched = diff === 0;
+        dk.fill(0);
+      } catch (_) {
+        matched = false;
+      } finally {
+        salt.fill(0);
+        expected.fill(0);
+      }
+    }
+    if (!matched) {
+      st.fails = (st.fails || 0) + 1;
+      const pen = ADMIN_LOCK_LADDER[Math.min(st.fails, ADMIN_LOCK_LADDER.length - 1)] || 0;
+      if (pen > 0) st.lockUntil = Date.now() + pen;
+      _saveMobileGate(st);
+      if (pen > 0) {
+        const sec = Math.ceil(pen / 1000);
+        return { ok: false, error: `密码错误，已安全锁定 ${sec} 秒`, lockedSeconds: sec };
+      }
+      return { ok: false, error: `密码错误（还可连续尝试 ${Math.max(1, 3 - st.fails)} 次）`, lockedSeconds: 0 };
+    }
+    _saveMobileGate({ fails: 0, lockUntil: 0 });
+    _mobileAdminUnlocked = true;
+    _mobileAdminExpireAt = now + 4 * 60 * 60 * 1000;
+    return { ok: true };
+  }
+
   // ==================== 注入与桌面端 100% 兼容的 window.api ====================
   window.api = {
     winMinimize: () => {},
     winMaximize: () => {},
     winClose: () => {},
     onWinMaximized: () => {},
+
+    adminUnlock: (password) => mobileAdminUnlock(password),
+    adminLock: async () => {
+      _mobileAdminUnlocked = false;
+      _mobileAdminExpireAt = 0;
+      return { ok: true };
+    },
+    adminStatus: async () => _isMobileAdminActive(),
 
     toggleDesktopLyric: async () => false,
     toggleTaskbarLyric: async () => false,
@@ -1094,24 +1211,87 @@
     importLocalFiles: async () => ({ canceled: true }),
     importLocalFolder: async () => ({ canceled: true }),
 
-    loadState: async () => loadStateLocal(),
-    saveState: async (patch) => saveStateLocal(patch),
+    loadState: async () => {
+      const st = Object.assign({}, loadStateLocal());
+      delete st.updateFeedUrl;
+      return st;
+    },
+    saveState: async (patch) => {
+      const clean = Object.assign({}, patch || {});
+      delete clean.updateFeedUrl;
+      return saveStateLocal(clean);
+    },
+    exportBackup: async () => {
+      const st = loadStateLocal();
+      const payload = {
+        app: "Sakura",
+        schema: 1,
+        exportedAt: new Date().toISOString(),
+        favorites: st.favorites || [],
+        playlists: st.playlists || [],
+      };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `Sakura-歌单备份-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      return { ok: true, favCount: payload.favorites.length, plCount: payload.playlists.length };
+    },
+    importBackup: async () => {
+      return await new Promise((resolve, reject) => {
+        const inp = document.createElement("input");
+        inp.type = "file";
+        inp.accept = ".json,application/json";
+        inp.onchange = () => {
+          const f = inp.files && inp.files[0];
+          if (!f) return resolve({ canceled: true });
+          const reader = new FileReader();
+          reader.onload = () => {
+            try {
+              const parsed = JSON.parse(String(reader.result || ""));
+              if (!parsed || (!Array.isArray(parsed.favorites) && !Array.isArray(parsed.playlists))) {
+                return reject(new Error("备份文件格式不正确"));
+              }
+              resolve({
+                ok: true,
+                favorites: Array.isArray(parsed.favorites) ? parsed.favorites : [],
+                playlists: Array.isArray(parsed.playlists) ? parsed.playlists : [],
+              });
+            } catch (e) {
+              reject(new Error("备份文件解析失败"));
+            }
+          };
+          reader.onerror = () => reject(new Error("读取备份文件失败"));
+          reader.readAsText(f);
+        };
+        inp.click();
+      });
+    },
 
     getUpdaterInfo: async () => {
       const st = loadStateLocal();
       return {
         version: META.version,
-        updateFeedUrl: st.updateFeedUrl || META.defaultUpdateFeedUrl || "",
+        updateFeedUrl: _isMobileAdminActive() ? (st.updateFeedUrl || META.defaultUpdateFeedUrl || "") : "",
         autoCheckUpdate: st.autoCheckUpdate !== false,
         latestInfo: latestUpdateInfo,
         downloadedInstallerPath: "",
       };
     },
     saveUpdaterConfig: async (cfg) => {
-      saveStateLocal({ updateFeedUrl: String(cfg?.updateFeedUrl || "").trim(), autoCheckUpdate: cfg?.autoCheckUpdate !== false });
-      return cfg;
+      const patch = { autoCheckUpdate: cfg?.autoCheckUpdate !== false };
+      if (typeof cfg?.updateFeedUrl === "string") {
+        if (!_isMobileAdminActive()) throw new Error("未授权操作：请先通过管理员身份验证");
+        patch.updateFeedUrl = cfg.updateFeedUrl.trim();
+      }
+      saveStateLocal(patch);
+      return patch;
     },
-    checkForUpdates: (feed) => checkMobileUpdate(feed, false),
+    checkForUpdates: (feed) => checkMobileUpdate(_isMobileAdminActive() ? feed : "", false),
     downloadUpdate: async () => {
       if (!latestUpdateInfo?.downloadUrl) throw new Error("未获取到新版 APK 下载地址");
       window.open(latestUpdateInfo.downloadUrl, "_system");
@@ -1175,7 +1355,7 @@
     // Android 物理返回键智能逐层收起（弹窗 -> 抽屉 -> 全屏舞台 -> 退到后台）
     if (CapApp && typeof CapApp.addListener === "function") {
       CapApp.addListener("backButton", () => {
-        const modals = ["updater-modal", "import-pl-modal", "replace-src-modal", "prompt-modal", "pick-pl-modal", "vars-modal"];
+        const modals = ["admin-auth-modal", "updater-modal", "import-pl-modal", "replace-src-modal", "prompt-modal", "pick-pl-modal", "vars-modal"];
         for (const id of modals) {
           const el = document.getElementById(id);
           if (el && !el.classList.contains("hidden")) { el.classList.add("hidden"); return; }

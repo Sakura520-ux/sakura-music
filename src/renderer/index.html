@@ -80,6 +80,10 @@
             <span>音乐源管理</span>
             <span class="nav-badge" id="plugin-count">0</span>
           </button>
+          <button class="nav-item glass-btn" data-view="settings">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            <span>设置</span>
+          </button>
           <button id="updater-nav-btn" class="nav-item glass-btn" title="检查并管理软件实时更新">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
             <span id="updater-nav-label">检查更新</span>
@@ -334,6 +338,171 @@
           </div>
           <div id="plugin-grid" class="plugin-grid"></div>
         </section>
+
+        <!-- 9. 设置中心 -->
+        <section id="view-settings" class="view">
+          <div class="page-header">
+            <div>
+              <h1>设置</h1>
+              <p class="page-desc">播放体验、界面外观、备份与快捷键</p>
+            </div>
+          </div>
+
+          <div class="settings-stack">
+            <div class="settings-group">
+              <div class="settings-group-title">播放与听感</div>
+              <div class="settings-row">
+                <div class="settings-info">
+                  <strong>睡眠定时关闭</strong>
+                  <span id="set-sleep-status">未开启</span>
+                </div>
+                <div class="seg-group" id="set-sleep-group">
+                  <button class="seg-btn active" data-sleep="0">关闭</button>
+                  <button class="seg-btn" data-sleep="15">15分</button>
+                  <button class="seg-btn" data-sleep="30">30分</button>
+                  <button class="seg-btn" data-sleep="60">60分</button>
+                  <button class="seg-btn" data-sleep="track">本曲后</button>
+                </div>
+              </div>
+              <div class="settings-row">
+                <div class="settings-info">
+                  <strong>播放倍速</strong>
+                  <span>调整音频播放速度，实时生效</span>
+                </div>
+                <div class="seg-group" id="set-rate-group">
+                  <button class="seg-btn" data-rate="0.75">0.75x</button>
+                  <button class="seg-btn active" data-rate="1">1.0x</button>
+                  <button class="seg-btn" data-rate="1.25">1.25x</button>
+                  <button class="seg-btn" data-rate="1.5">1.5x</button>
+                  <button class="seg-btn" data-rate="2">2.0x</button>
+                </div>
+              </div>
+              <div class="settings-row">
+                <div class="settings-info">
+                  <strong>默认播放音质</strong>
+                  <span>在线听歌与下载优先匹配的音质档位</span>
+                </div>
+                <div class="seg-group" id="set-quality-group">
+                  <button class="seg-btn" data-set-quality="low">标准</button>
+                  <button class="seg-btn active" data-set-quality="standard">高品</button>
+                  <button class="seg-btn" data-set-quality="high">无损</button>
+                  <button class="seg-btn" data-set-quality="super">Hi-Res</button>
+                </div>
+              </div>
+              <div class="settings-row">
+                <div class="settings-info">
+                  <strong>柔和淡入淡出</strong>
+                  <span>播放与暂停时平滑过渡音量，减少突发响度</span>
+                </div>
+                <label class="mini-switch">
+                  <input id="set-crossfade-toggle" type="checkbox" checked />
+                  <span class="mini-switch-track"></span>
+                </label>
+              </div>
+              <div class="settings-row">
+                <div class="settings-info">
+                  <strong>启动恢复上次进度</strong>
+                  <span>打开软件时自动加载上次播放队列与断点位置</span>
+                </div>
+                <label class="mini-switch">
+                  <input id="set-autoresume-toggle" type="checkbox" checked />
+                  <span class="mini-switch-track"></span>
+                </label>
+              </div>
+            </div>
+
+            <div class="settings-group">
+              <div class="settings-group-title">外观与窗口</div>
+              <div class="settings-row">
+                <div class="settings-info">
+                  <strong>界面主题</strong>
+                  <span>深色黑曜石 / 浅色纯白一键切换</span>
+                </div>
+                <div class="seg-group">
+                  <button class="seg-btn active" data-theme-pick="dark">深色</button>
+                  <button class="seg-btn" data-theme-pick="light">浅色</button>
+                </div>
+              </div>
+              <div class="settings-row">
+                <div class="settings-info">
+                  <strong>播放页风格</strong>
+                  <span>全屏听歌界面默认视觉呈现</span>
+                </div>
+                <div class="seg-group">
+                  <button class="seg-btn active" data-stage-pick="modern">现代封面</button>
+                  <button class="seg-btn" data-stage-pick="vinyl">黑胶唱片</button>
+                  <button class="seg-btn" data-stage-pick="wave">实时声波</button>
+                  <button class="seg-btn" data-stage-pick="lyric">沉浸大词</button>
+                </div>
+              </div>
+              <div class="settings-row desktop-only-row">
+                <div class="settings-info">
+                  <strong>点击关闭按钮时</strong>
+                  <span>选择隐藏到系统托盘继续听歌，或直接退出软件</span>
+                </div>
+                <div class="seg-group" id="set-close-group">
+                  <button class="seg-btn" data-close-tray="1">最小化到托盘</button>
+                  <button class="seg-btn active" data-close-tray="0">直接退出</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="settings-group">
+              <div class="settings-group-title">下载与数据</div>
+              <div class="settings-row desktop-only-row">
+                <div class="settings-info">
+                  <strong>下载保存目录</strong>
+                  <span id="set-download-dir-text">默认音乐目录</span>
+                </div>
+                <div class="settings-ops">
+                  <button id="set-choose-dir-btn" class="glass-btn mini-btn">更改</button>
+                  <button id="set-open-dir-btn" class="glass-btn mini-btn">打开</button>
+                </div>
+              </div>
+              <div class="settings-row">
+                <div class="settings-info">
+                  <strong>歌单与收藏备份</strong>
+                  <span>导出或恢复全部我喜欢的音乐与自建歌单（电脑手机互通）</span>
+                </div>
+                <div class="settings-ops">
+                  <button id="set-export-backup-btn" class="glass-btn mini-btn">导出备份</button>
+                  <button id="set-import-backup-btn" class="glass-btn mini-btn">导入恢复</button>
+                </div>
+              </div>
+              <div class="settings-row">
+                <div class="settings-info">
+                  <strong>清理历史记录</strong>
+                  <span id="set-history-stats">搜索历史 0 条 · 最近播放 0 首</span>
+                </div>
+                <div class="settings-ops">
+                  <button id="set-clear-search-btn" class="glass-btn mini-btn">清搜索</button>
+                  <button id="set-clear-recent-btn" class="glass-btn mini-btn">清最近播放</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="settings-group">
+              <div class="settings-group-title">快捷键与版本</div>
+              <div class="settings-row desktop-only-row">
+                <div class="settings-info">
+                  <strong>常用快捷键</strong>
+                  <span class="kbd-hints">
+                    <kbd>Space</kbd> 播放/暂停 · <kbd>Ctrl+←/→</kbd> 切歌 · <kbd>Ctrl+↑/↓</kbd> 音量 · <kbd>Esc</kbd> 收起面板
+                  </span>
+                </div>
+              </div>
+              <div class="settings-row">
+                <div class="settings-info">
+                  <strong>Sakura 音乐</strong>
+                  <span id="set-version-text">当前版本 v1.0.0 · 公益交流 QQ 群 554849242</span>
+                </div>
+                <div class="settings-ops">
+                  <button id="set-check-update-btn" class="glass-btn mini-btn">检查更新</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
       </main>
     </div>
 
@@ -352,28 +521,32 @@
       <div id="drawer-queue-list" class="drawer-list"></div>
     </aside>
 
-    <!-- 右侧滑出式歌曲评论区抽屉 -->
+    <!-- 右侧极简歌曲评论区抽屉 -->
     <aside id="comments-drawer" class="comments-drawer hidden">
-      <div class="drawer-head">
-        <div style="min-width:0;flex:1;">
-          <h3 id="comments-title" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">歌曲评论</h3>
-          <span id="comments-sub" class="sub-muted">点击歌曲查看精彩热评</span>
+      <div class="cmt-head">
+        <div class="cmt-head-info">
+          <h3 id="comments-title">评论</h3>
+          <span id="comments-sub" class="sub-muted">—</span>
         </div>
-        <div class="drawer-ops">
-          <button id="comments-refresh-btn" class="text-btn" title="刷新评论">刷新</button>
-          <button id="comments-close-btn" class="win-btn">✕</button>
+        <div class="cmt-head-ops">
+          <div class="cmt-seg">
+            <button id="cmt-tab-hot" class="cmt-tab-link active">热评</button>
+            <button id="cmt-tab-new" class="cmt-tab-link">最新</button>
+          </div>
+          <button id="comments-refresh-btn" class="win-btn" title="刷新评论">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+          </button>
+          <button id="comments-close-btn" class="win-btn" title="关闭">✕</button>
         </div>
-      </div>
-      <div class="comments-tabs">
-        <button id="cmt-tab-hot" class="glass-btn cmt-tab active">精彩热评</button>
-        <button id="cmt-tab-new" class="glass-btn cmt-tab">最新评论</button>
       </div>
       <div id="comments-list" class="comments-list">
         <div class="empty-box" style="padding:48px 16px;">播放任意歌曲即可浏览与发表评论</div>
       </div>
       <div class="comments-composer">
-        <input id="comment-input" class="mono-input" type="text" maxlength="200" placeholder="写下你听这首歌时的心情..." />
-        <button id="comment-send-btn" class="glass-btn solid-btn" style="height:34px;padding:0 14px;font-size:12.5px;">发送</button>
+        <input id="comment-input" class="mono-input" type="text" maxlength="200" placeholder="写一句评论..." />
+        <button id="comment-send-btn" class="glass-btn solid-btn cmt-send-btn" title="发送评论">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+        </button>
       </div>
     </aside>
 
@@ -428,6 +601,10 @@
         </div>
 
         <div class="bar-right">
+          <button id="stage-style-toggle-btn" class="glass-btn pill-btn quality-trigger-btn" title="切换播放页风格">
+            <span id="stage-style-label">现代封面</span>
+            <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="18 15 12 9 6 15"/></svg>
+          </button>
           <button id="quality-toggle-btn" class="glass-btn pill-btn quality-trigger-btn" title="切换音质（立即生效）">
             <span id="quality-label">高品音质</span>
             <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="18 15 12 9 6 15"/></svg>
@@ -440,8 +617,8 @@
             </button>
             <input id="volume-slider" type="range" min="0" max="1" step="0.01" value="0.85" />
           </div>
-          <button id="comment-toggle-btn" class="glass-btn round-btn comment-bar-btn" title="歌曲评论区">
-            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
+          <button id="comment-toggle-btn" class="glass-btn round-btn comment-bar-btn" title="评论">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
             <span id="comment-count-badge" class="cmt-badge hidden"></span>
           </button>
           <button id="desktop-lyric-btn" class="glass-btn round-btn" title="桌面悬浮歌词">词</button>
@@ -455,7 +632,7 @@
       </div>
     </footer>
 
-    <!-- 全屏沉浸播放舞台 -->
+    <!-- 全屏沉浸播放舞台（极致纯净，样式与评论统一收归底部播控栏） -->
     <div id="stage-overlay" class="stage-overlay hidden">
       <div class="stage-main">
         <div class="stage-left">
@@ -478,16 +655,27 @@
           </div>
         </div>
       </div>
+    </div>
 
-      <div class="stage-bottom-bar">
-        <div class="stage-tabs">
-          <button class="glass-btn stage-tab" data-stage-pick="modern">现代封面</button>
-          <button class="glass-btn stage-tab" data-stage-pick="vinyl">黑胶唱片</button>
-          <button class="glass-btn stage-tab" data-stage-pick="wave">实时声波</button>
-          <button class="glass-btn stage-tab" data-stage-pick="lyric">沉浸大词</button>
-          <button id="stage-comment-btn" class="glass-btn stage-tab">评论区</button>
-        </div>
-      </div>
+    <!-- 顶层向上弹出播放页风格菜单 -->
+    <div id="stage-style-popover" class="quality-popover hidden">
+      <div class="quality-pop-title">播放页风格</div>
+      <button class="quality-opt" data-stage-pick="modern">
+        <div><strong>现代封面</strong><span>极简封面与同步歌词</span></div>
+        <span class="q-check">✓</span>
+      </button>
+      <button class="quality-opt" data-stage-pick="vinyl">
+        <div><strong>黑胶唱片</strong><span>旋转唱片与机械唱针</span></div>
+        <span class="q-check">✓</span>
+      </button>
+      <button class="quality-opt" data-stage-pick="wave">
+        <div><strong>实时声波</strong><span>动态频谱可视化律动</span></div>
+        <span class="q-check">✓</span>
+      </button>
+      <button class="quality-opt" data-stage-pick="lyric">
+        <div><strong>沉浸大词</strong><span>隐藏封面专注全屏歌词</span></div>
+        <span class="q-check">✓</span>
+      </button>
     </div>
 
     <!-- 顶层向上弹出音质菜单 -->
@@ -594,6 +782,22 @@
         <div class="modal-foot">
           <button id="prompt-cancel" class="glass-btn">取消</button>
           <button id="prompt-ok" class="glass-btn solid-btn">确定</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 管理员密码验证弹窗 -->
+    <div id="admin-auth-modal" class="modal-mask hidden">
+      <div id="admin-auth-box" class="modal-box" style="width:360px;">
+        <div class="modal-head">
+          <h3>管理员验证</h3>
+          <button id="admin-auth-close" class="win-btn">✕</button>
+        </div>
+        <input id="admin-pwd-input" class="mono-input" type="password" inputmode="numeric" autocomplete="off" placeholder="请输入管理员密码..." />
+        <div id="admin-pwd-err" class="admin-pwd-err hidden">密码错误，请重新输入</div>
+        <div class="modal-foot">
+          <button id="admin-auth-cancel" class="glass-btn">取消</button>
+          <button id="admin-auth-ok" class="glass-btn solid-btn">解锁</button>
         </div>
       </div>
     </div>

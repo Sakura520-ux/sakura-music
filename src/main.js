@@ -6,6 +6,7 @@ const https = require("https");
 const crypto = require("crypto");
 const PluginManager = require("./plugin-manager");
 const { LiveUpdater, DEFAULT_UPDATE_FEED_URL } = require("./updater");
+const { AdminAuthGuard } = require("./admin-auth");
 
 // 单实例保护：防止误双击打开多个窗口导致本地状态互相覆盖
 const gotSingleLock = app.requestSingleInstanceLock();
@@ -28,6 +29,7 @@ let isAppQuitting = false;
 let lastLyricData = { current: "Sakura · 桌面歌词", next: "", title: "", artist: "", playing: false };
 let pluginManager = null;
 let liveUpdater = null;
+let adminAuth = null;
 let proxyServer = null;
 let proxyPort = 0;
 
@@ -386,6 +388,10 @@ function getDefaultPlayerState() {
     theme: "dark",
     stageStyle: "modern",
     eqPreset: "flat",
+    playbackRate: 1,
+    crossfade: true,
+    autoResume: true,
+    closeToTray: false,
     glassOpacity: 0.88,
     auddToken: "",
     updateFeedUrl: DEFAULT_UPDATE_FEED_URL,
@@ -505,12 +511,39 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       webSecurity: true,
+      devTools: !app.isPackaged,
       backgroundThrottling: false,
     },
   });
 
+  // 正式打包版彻底阻断 DevTools、源码查看快捷键与调试附加
+  if (app.isPackaged) {
+    Menu.setApplicationMenu(null);
+    mainWindow.webContents.on("devtools-opened", () => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.closeDevTools();
+      }
+    });
+    mainWindow.webContents.on("before-input-event", (event, input) => {
+      const k = String(input.key || "").toLowerCase();
+      if (
+        k === "f12" ||
+        ((input.control || input.meta) && input.shift && (k === "i" || k === "j" || k === "c")) ||
+        ((input.control || input.meta) && k === "u")
+      ) {
+        event.preventDefault();
+      }
+    });
+  }
+
   mainWindow.on("maximize", () => mainWindow.webContents.send("win:maximized", true));
   mainWindow.on("unmaximize", () => mainWindow.webContents.send("win:maximized", false));
+  mainWindow.on("close", (e) => {
+    if (!isAppQuitting && readPlayerState().closeToTray) {
+      e.preventDefault();
+      mainWindow.hide();
+    }
+  });
   mainWindow.on("closed", () => {
     isAppQuitting = true;
     if (hoverPollTimer) {
@@ -668,6 +701,7 @@ function toggleDesktopLyricWindow() {
       preload: path.join(__dirname, "lyric-preload.js"),
       contextIsolation: true,
       nodeIntegration: false,
+      devTools: !app.isPackaged,
     },
   });
   lyricWindow.__fixedSize = { width: winW, height: winH };
@@ -754,6 +788,7 @@ function toggleTaskbarLyricWindow() {
       preload: path.join(__dirname, "taskbar-lyric-preload.js"),
       contextIsolation: true,
       nodeIntegration: false,
+      devTools: !app.isPackaged,
     },
   });
   taskbarLyricWindow.__fixedBounds = { y: startY, width: winW, height: winH, maxX: full.width - winW };
@@ -812,8 +847,14 @@ app.whenReady().then(async () => {
 
   await startStreamProxy();
 
+  adminAuth = new AdminAuthGuard(app.getPath("userData"));
   pluginManager = new PluginManager(app.getPath("userData"));
   await pluginManager.init();
+
+  // 管理员高强度认证（主进程 PBKDF2 慢哈希 + 防爆破锁定 + 反调试 + 闭环会话令牌）
+  ipcMain.handle("admin:unlock", (_, rawPassword) => adminAuth.unlock(rawPassword));
+  ipcMain.handle("admin:lock", () => adminAuth.lock());
+  ipcMain.handle("admin:status", (_, token) => adminAuth.verifyToken(token));
 
   ipcMain.on("win:minimize", () => mainWindow && mainWindow.minimize());
   ipcMain.on("win:maximize", () => {
@@ -961,11 +1002,15 @@ app.whenReady().then(async () => {
     }
   });
 
-  // 音乐源脚本管理
-  ipcMain.handle("plugins:list", () => pluginManager.listPlugins());
+  // 音乐源脚本管理（主进程强制校验管理员会话令牌，未解锁一律拦截）
+  ipcMain.handle("plugins:list", (_, token) => {
+    if (!adminAuth.verifyToken(token)) return [];
+    return pluginManager.listPlugins();
+  });
   ipcMain.handle("plugins:managed-status", () => pluginManager.getManagedStatus());
   ipcMain.handle("plugins:sources", () => pluginManager.getSearchableSources());
-  ipcMain.handle("plugins:import-file", async () => {
+  ipcMain.handle("plugins:import-file", async (_, token) => {
+    adminAuth.assertAuthorized(token);
     const res = await dialog.showOpenDialog(mainWindow, {
       title: "选择你的音乐源脚本（MusicFree / LX Music .js）",
       properties: ["openFile", "multiSelections"],
@@ -983,11 +1028,26 @@ app.whenReady().then(async () => {
     }
     return { ok: true, results, plugins: pluginManager.listPlugins() };
   });
-  ipcMain.handle("plugins:import-url", async (_, url) => pluginManager.installFromUrl(url));
-  ipcMain.handle("plugins:remove", (_, id) => pluginManager.removePlugin(id));
-  ipcMain.handle("plugins:toggle", (_, id, enabled) => pluginManager.togglePlugin(id, enabled));
-  ipcMain.handle("plugins:update-vars", (_, id, vars) => pluginManager.updatePluginVars(id, vars));
-  ipcMain.handle("plugins:test", async (_, id) => pluginManager.testPlugin(id));
+  ipcMain.handle("plugins:import-url", async (_, url, token) => {
+    adminAuth.assertAuthorized(token);
+    return pluginManager.installFromUrl(url);
+  });
+  ipcMain.handle("plugins:remove", (_, id, token) => {
+    adminAuth.assertAuthorized(token);
+    return pluginManager.removePlugin(id);
+  });
+  ipcMain.handle("plugins:toggle", (_, id, enabled, token) => {
+    adminAuth.assertAuthorized(token);
+    return pluginManager.togglePlugin(id, enabled);
+  });
+  ipcMain.handle("plugins:update-vars", (_, id, vars, token) => {
+    adminAuth.assertAuthorized(token);
+    return pluginManager.updatePluginVars(id, vars);
+  });
+  ipcMain.handle("plugins:test", async (_, id, token) => {
+    adminAuth.assertAuthorized(token);
+    return pluginManager.testPlugin(id);
+  });
 
   // 搜索、播放、榜单、歌词
   ipcMain.handle("music:search", async (_, sourceId, query, page) =>
@@ -1164,8 +1224,59 @@ app.whenReady().then(async () => {
     return { ok: true, added: added.length, localSongs: merged };
   });
 
-  ipcMain.handle("state:load", () => readPlayerState());
-  ipcMain.handle("state:save", (_, patch) => writePlayerState(patch));
+  ipcMain.handle("state:load", () => {
+    const st = Object.assign({}, readPlayerState());
+    delete st.updateFeedUrl;
+    return st;
+  });
+  ipcMain.handle("state:save", (_, patch) => {
+    const clean = Object.assign({}, patch || {});
+    // 禁止通过普通状态写入接口篡改更新推送源地址
+    delete clean.updateFeedUrl;
+    return writePlayerState(clean);
+  });
+
+  // 歌单与收藏数据本地备份 / 恢复（JSON 格式，电脑手机互通）
+  ipcMain.handle("backup:export", async () => {
+    const cur = readPlayerState();
+    const res = await dialog.showSaveDialog(mainWindow, {
+      title: "导出 Sakura 歌单与收藏备份",
+      defaultPath: `Sakura-歌单备份-${new Date().toISOString().slice(0, 10)}.json`,
+      filters: [{ name: "JSON 备份文件", extensions: ["json"] }],
+    });
+    if (res.canceled || !res.filePath) return { canceled: true };
+    const payload = {
+      app: "Sakura",
+      schema: 1,
+      exportedAt: new Date().toISOString(),
+      favorites: cur.favorites || [],
+      playlists: cur.playlists || [],
+    };
+    fs.writeFileSync(res.filePath, JSON.stringify(payload, null, 2), "utf8");
+    return {
+      ok: true,
+      filePath: res.filePath,
+      favCount: payload.favorites.length,
+      plCount: payload.playlists.length,
+    };
+  });
+  ipcMain.handle("backup:import", async () => {
+    const res = await dialog.showOpenDialog(mainWindow, {
+      title: "选择 Sakura 歌单备份文件 (.json)",
+      properties: ["openFile"],
+      filters: [{ name: "JSON 备份文件", extensions: ["json"] }],
+    });
+    if (res.canceled || !res.filePaths.length) return { canceled: true };
+    const parsed = JSON.parse(fs.readFileSync(res.filePaths[0], "utf8"));
+    if (!parsed || (!Array.isArray(parsed.favorites) && !Array.isArray(parsed.playlists))) {
+      throw new Error("备份文件格式不正确");
+    }
+    return {
+      ok: true,
+      favorites: Array.isArray(parsed.favorites) ? parsed.favorites : [],
+      playlists: Array.isArray(parsed.playlists) ? parsed.playlists : [],
+    };
+  });
 
   // 实时推送更新引擎（同时支持软件版本推送 + 远端加密音源静默热推送）
   liveUpdater = new LiveUpdater({
@@ -1186,28 +1297,33 @@ app.whenReady().then(async () => {
     },
   });
 
-  ipcMain.handle("updater:get-info", () => {
+  ipcMain.handle("updater:get-info", (_, token) => {
     const st = readPlayerState();
+    const isAdmin = adminAuth.verifyToken(token);
     return {
       version: app.getVersion(),
-      updateFeedUrl: st.updateFeedUrl || DEFAULT_UPDATE_FEED_URL || "",
+      updateFeedUrl: isAdmin ? st.updateFeedUrl || DEFAULT_UPDATE_FEED_URL || "" : "",
       autoCheckUpdate: st.autoCheckUpdate !== false,
       latestInfo: liveUpdater.latestInfo,
       downloadedInstallerPath: liveUpdater.downloadedInstallerPath || "",
     };
   });
-  ipcMain.handle("updater:save-config", (_, cfg) => {
+  ipcMain.handle("updater:save-config", (_, cfg, token) => {
     const patch = {
-      updateFeedUrl: String(cfg?.updateFeedUrl || "").trim(),
       autoCheckUpdate: cfg?.autoCheckUpdate !== false,
     };
+    if (typeof cfg?.updateFeedUrl === "string") {
+      adminAuth.assertAuthorized(token);
+      patch.updateFeedUrl = cfg.updateFeedUrl.trim();
+    }
     writePlayerState(patch);
     if (patch.autoCheckUpdate) liveUpdater.startAutoPolling();
     else liveUpdater.stopAutoPolling();
     return patch;
   });
-  ipcMain.handle("updater:check", async (_, feedUrlOverride) => {
-    return await liveUpdater.check({ silent: false, feedUrlOverride: feedUrlOverride || "" });
+  ipcMain.handle("updater:check", async (_, feedUrlOverride, token) => {
+    const safeOverride = adminAuth.verifyToken(token) ? feedUrlOverride || "" : "";
+    return await liveUpdater.check({ silent: false, feedUrlOverride: safeOverride });
   });
   ipcMain.handle("updater:download", async () => {
     return await liveUpdater.download();

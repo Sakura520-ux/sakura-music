@@ -16,10 +16,15 @@ if (!fs.existsSync(manifestPath)) {
   process.exit(1);
 }
 
-// 1. 开启 usesCleartextTraffic="true"（确保 http:// 音频流与接口在 Android 9+ 正常播放）并补充唤醒锁权限
+// 1. 开启 usesCleartextTraffic="true"（确保 http:// 音频流与接口在 Android 9+ 正常播放），关闭 allowBackup 防止 adb 导出私有数据，并补充唤醒锁权限
 let manifest = fs.readFileSync(manifestPath, "utf8");
 if (!manifest.includes("usesCleartextTraffic")) {
   manifest = manifest.replace("<application", '<application android:usesCleartextTraffic="true"');
+}
+if (manifest.includes('android:allowBackup="true"')) {
+  manifest = manifest.replace('android:allowBackup="true"', 'android:allowBackup="false"');
+} else if (!manifest.includes("android:allowBackup=")) {
+  manifest = manifest.replace("<application", '<application android:allowBackup="false"');
 }
 const extraPerms = [
   "android.permission.INTERNET",

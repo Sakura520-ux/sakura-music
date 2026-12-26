@@ -68,10 +68,10 @@ jobs:
           '
       - name: 安装桌面端依赖
         run: npm install
-      - name: 打包 Windows NSIS 中文安装包
+      - name: 打包 Windows NSIS 中文安装包（含源码防逆向混淆加固）
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
-        run: npm run build
+        run: npm run build:hardened
       - name: 上传 Windows 安装包产物
         uses: actions/upload-artifact@v4
         with:
@@ -107,11 +107,14 @@ jobs:
             s = s.replace(/const DEFAULT_UPDATE_FEED_URL = "[^"]*";/, `const DEFAULT_UPDATE_FEED_URL = "${process.env.REPO_URL}";`);
             fs.writeFileSync("src/updater.js", s, "utf8");
           '
-      - name: 安装移动端 Capacitor 依赖并生成 Android 工程
+      - name: 安装混淆工具依赖
+        run: npm install --no-save javascript-obfuscator
+      - name: 安装移动端 Capacitor 依赖并生成 Android 工程（含防逆向混淆加固）
         working-directory: mobile
         run: |
           npm install
           npm run prepare:web
+          node ../scripts/obfuscate-release.js mobile
           npx cap add android
           node scripts/configure-android.js
           npx cap sync android

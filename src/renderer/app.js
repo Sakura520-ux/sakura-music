@@ -5,6 +5,13 @@ const QUALITY_LABELS = {
   super: "Hi-Res音质",
 };
 
+const STAGE_STYLE_LABELS = {
+  modern: "现代封面",
+  vinyl: "黑胶唱片",
+  wave: "实时声波",
+  lyric: "沉浸大词",
+};
+
 const EQ_GAINS = {
   flat: [0, 0, 0, 0, 0],
   pop: [-1, 2, 4, 3, 1],
@@ -34,6 +41,12 @@ const state = {
   theme: "dark",
   stageStyle: "modern",
   eqPreset: "flat",
+  playbackRate: 1,
+  crossfade: true,
+  autoResume: true,
+  closeToTray: false,
+  sleepMode: "0",
+  sleepEndAt: 0,
   volume: 0.85,
   muted: false,
   lyrics: [],
@@ -217,7 +230,7 @@ document.addEventListener("click", (e) => {
   if (!e.target.closest(".search-cluster")) {
     document.getElementById("search-history-pop").classList.add("hidden");
   }
-  // 关闭音效浮层与音质浮层
+  // 关闭音效、音质、风格浮层
   if (!e.target.closest("#eq-popover") && !e.target.closest("#eq-toggle-btn")) {
     document.getElementById("eq-popover").classList.add("hidden");
     document.getElementById("eq-toggle-btn").classList.remove("active");
@@ -225,6 +238,10 @@ document.addEventListener("click", (e) => {
   if (!e.target.closest("#quality-popover") && !e.target.closest("#quality-toggle-btn")) {
     document.getElementById("quality-popover").classList.add("hidden");
     document.getElementById("quality-toggle-btn").classList.remove("active");
+  }
+  if (!e.target.closest("#stage-style-popover") && !e.target.closest("#stage-style-toggle-btn")) {
+    document.getElementById("stage-style-popover").classList.add("hidden");
+    document.getElementById("stage-style-toggle-btn").classList.remove("active");
   }
   // 玻璃涟漪
   const btn = e.target.closest(".glass-btn");
@@ -351,11 +368,54 @@ function applyStageStyle(style, persist = true) {
   const valid = ["modern", "vinyl", "wave", "lyric"];
   state.stageStyle = valid.includes(style) ? style : "modern";
   document.documentElement.setAttribute("data-stage-style", state.stageStyle);
+  const lbl = document.getElementById("stage-style-label");
+  if (lbl) lbl.textContent = STAGE_STYLE_LABELS[state.stageStyle] || "现代封面";
   document.querySelectorAll("[data-stage-pick]").forEach((el) => {
     el.classList.toggle("active", el.dataset.stagePick === state.stageStyle);
   });
   syncStageWaveLoop();
   if (persist) window.api.saveState({ stageStyle: state.stageStyle });
+}
+
+let fadeRafId = 0;
+function cancelAudioFade() {
+  if (fadeRafId) {
+    cancelAnimationFrame(fadeRafId);
+    fadeRafId = 0;
+  }
+}
+function fadeAudioTo(targetVol, durationMs = 260, onDone = null) {
+  cancelAudioFade();
+  const clamped = Math.max(0, Math.min(1, Number(targetVol) || 0));
+  if (!state.crossfade || audio.muted || durationMs <= 0) {
+    if (!audio.muted) audio.volume = clamped;
+    if (onDone) onDone();
+    return;
+  }
+  const startVol = audio.volume;
+  const startTime = performance.now();
+  const step = (now) => {
+    const t = Math.min(1, (now - startTime) / durationMs);
+    audio.volume = Math.max(0, Math.min(1, startVol + (clamped - startVol) * t));
+    if (t < 1) {
+      fadeRafId = requestAnimationFrame(step);
+    } else {
+      fadeRafId = 0;
+      if (onDone) onDone();
+    }
+  };
+  fadeRafId = requestAnimationFrame(step);
+}
+
+function applyPlaybackRate(rate, persist = true) {
+  const allowed = [0.75, 1, 1.25, 1.5, 2];
+  const r = allowed.includes(Number(rate)) ? Number(rate) : 1;
+  state.playbackRate = r;
+  audio.playbackRate = r;
+  document.querySelectorAll("#set-rate-group [data-rate]").forEach((el) => {
+    el.classList.toggle("active", Number(el.dataset.rate) === r);
+  });
+  if (persist) window.api.saveState({ playbackRate: r });
 }
 
 function applyEq(preset, persist = true) {
@@ -403,6 +463,10 @@ function updateBadges() {
   document.getElementById("plugin-count").textContent = String(state.plugins.length);
   document.getElementById("fav-desc").textContent = `共 ${state.favorites.length} 首收藏曲目`;
   document.getElementById("download-dir-label").textContent = `保存位置：${state.downloadDir || "默认音乐目录"}`;
+  const setDirEl = document.getElementById("set-download-dir-text");
+  if (setDirEl) setDirEl.textContent = state.downloadDir || "默认音乐目录";
+  const setHistEl = document.getElementById("set-history-stats");
+  if (setHistEl) setHistEl.textContent = `搜索历史 ${state.searchHistory.length} 条 · 最近播放 ${state.recent.length} 首`;
 }
 
 // 歌词解析：完整支持复用多时间轴（如 [01:12.30][02:45.10]副歌歌词）与排序
@@ -835,19 +899,27 @@ async function playQueueIndex(index, resumeTime = 0, isAutoRetry = false, fromAu
     const res = await window.api.getPlayUrl(song, state.quality, { skipCache: isAutoRetry });
     if (session !== playSessionId) return; // 已被更新的切歌取代
     audio.src = res.url;
-    if (resumeTime > 0) {
-      audio.addEventListener(
-        "loadedmetadata",
-        () => {
-          if (session === playSessionId && resumeTime < audio.duration) {
-            audio.currentTime = resumeTime;
-          }
-        },
-        { once: true }
-      );
+    audio.playbackRate = state.playbackRate || 1;
+    audio.addEventListener(
+      "loadedmetadata",
+      () => {
+        if (session !== playSessionId) return;
+        audio.playbackRate = state.playbackRate || 1;
+        if (resumeTime > 0 && resumeTime < audio.duration) {
+          audio.currentTime = resumeTime;
+        }
+      },
+      { once: true }
+    );
+    if (state.crossfade && !audio.muted) {
+      cancelAudioFade();
+      audio.volume = 0.05;
     }
     await audio.play();
     if (session !== playSessionId) return;
+    if (state.crossfade && !audio.muted) {
+      fadeAudioTo(state.volume, 320);
+    }
     state.consecutiveFailSkips = 0;
     // 若成功解析的脚本源与原绑定不同，自动更新曲目归属为实际可用的脚本源
     if (res.usedPluginId && res.usedSource && song._pluginId !== res.usedPluginId) {
@@ -1625,8 +1697,11 @@ function syncQualityUI() {
   const q = QUALITY_LABELS[state.quality] ? state.quality : "standard";
   state.quality = q;
   document.getElementById("quality-label").textContent = QUALITY_LABELS[q];
-  document.querySelectorAll(".quality-opt").forEach((el) => {
+  document.querySelectorAll("#quality-popover .quality-opt").forEach((el) => {
     el.classList.toggle("active", el.dataset.quality === q);
+  });
+  document.querySelectorAll("#set-quality-group [data-set-quality]").forEach((el) => {
+    el.classList.toggle("active", el.dataset.setQuality === q);
   });
 }
 
@@ -2102,65 +2177,93 @@ function bindEvents() {
     showToast("变量已保存");
   });
 
-  // 主题、舞台风格、播控栏音效浮层
+  // 主题、舞台风格、播控栏向上弹出浮层（风格 / 音质 / 音效三者互斥）
   document.getElementById("theme-toggle-btn").addEventListener("click", () => {
     applyTheme(state.theme === "dark" ? "light" : "dark");
   });
-  document.querySelectorAll("[data-stage-pick]").forEach((btn) => {
-    btn.addEventListener("click", () => applyStageStyle(btn.dataset.stagePick));
+  document.querySelectorAll("[data-theme-pick]").forEach((btn) => {
+    btn.addEventListener("click", () => applyTheme(btn.dataset.themePick));
   });
+
+  const stageStylePopover = document.getElementById("stage-style-popover");
+  const stageStyleToggleBtn = document.getElementById("stage-style-toggle-btn");
   const eqPopover = document.getElementById("eq-popover");
   const eqToggleBtn = document.getElementById("eq-toggle-btn");
   const qualityPopover = document.getElementById("quality-popover");
   const qualityToggleBtn = document.getElementById("quality-toggle-btn");
 
+  const closeAllBarPopovers = (except = null) => {
+    if (except !== stageStylePopover) {
+      stageStylePopover.classList.add("hidden");
+      stageStyleToggleBtn.classList.remove("active");
+    }
+    if (except !== qualityPopover) {
+      qualityPopover.classList.add("hidden");
+      qualityToggleBtn.classList.remove("active");
+    }
+    if (except !== eqPopover) {
+      eqPopover.classList.add("hidden");
+      eqToggleBtn.classList.remove("active");
+    }
+  };
+  const positionPopoverAbove = (popEl, anchorEl, popW) => {
+    const rect = anchorEl.getBoundingClientRect();
+    const left = Math.min(window.innerWidth - popW - 14, Math.max(14, rect.left + rect.width / 2 - popW / 2));
+    popEl.style.left = `${left}px`;
+    popEl.style.right = "auto";
+  };
+
+  stageStyleToggleBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    closeAllBarPopovers(stageStylePopover);
+    const isHidden = stageStylePopover.classList.toggle("hidden");
+    stageStyleToggleBtn.classList.toggle("active", !isHidden);
+    if (!isHidden) positionPopoverAbove(stageStylePopover, stageStyleToggleBtn, 210);
+  });
+
+  document.querySelectorAll("[data-stage-pick]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      applyStageStyle(btn.dataset.stagePick);
+      closeAllBarPopovers();
+      showToast(`播放页风格：${STAGE_STYLE_LABELS[state.stageStyle]}`);
+    });
+  });
+
   eqToggleBtn.addEventListener("click", (e) => {
     e.stopPropagation();
-    qualityPopover.classList.add("hidden");
-    qualityToggleBtn.classList.remove("active");
+    closeAllBarPopovers(eqPopover);
     const isHidden = eqPopover.classList.toggle("hidden");
     eqToggleBtn.classList.toggle("active", !isHidden);
-    if (!isHidden) {
-      const rect = eqToggleBtn.getBoundingClientRect();
-      const popW = 280;
-      const left = Math.min(window.innerWidth - popW - 14, Math.max(14, rect.left + rect.width / 2 - popW / 2));
-      eqPopover.style.left = `${left}px`;
-      eqPopover.style.right = "auto";
-    }
+    if (!isHidden) positionPopoverAbove(eqPopover, eqToggleBtn, 280);
   });
 
   qualityToggleBtn.addEventListener("click", (e) => {
     e.stopPropagation();
-    eqPopover.classList.add("hidden");
-    eqToggleBtn.classList.remove("active");
+    closeAllBarPopovers(qualityPopover);
     const isHidden = qualityPopover.classList.toggle("hidden");
     qualityToggleBtn.classList.toggle("active", !isHidden);
-    if (!isHidden) {
-      const rect = qualityToggleBtn.getBoundingClientRect();
-      const popW = 210;
-      const left = Math.min(window.innerWidth - popW - 14, Math.max(14, rect.left + rect.width / 2 - popW / 2));
-      qualityPopover.style.left = `${left}px`;
-      qualityPopover.style.right = "auto";
-    }
+    if (!isHidden) positionPopoverAbove(qualityPopover, qualityToggleBtn, 210);
   });
 
-  document.querySelectorAll(".quality-opt").forEach((opt) => {
-    opt.addEventListener("click", () => {
-      const nextQ = opt.dataset.quality;
-      qualityPopover.classList.add("hidden");
-      qualityToggleBtn.classList.remove("active");
-      if (nextQ === state.quality) return;
-      state.quality = nextQ;
-      syncQualityUI();
-      window.api.saveState({ quality: state.quality });
-      if (state.currentSong && !state.currentSong.localPath && state.currentIndex >= 0) {
-        const curT = audio.currentTime || 0;
-        showToast(`正在切换至 ${QUALITY_LABELS[nextQ]}...`);
-        playQueueIndex(state.currentIndex, curT);
-      } else {
-        showToast(`已设为 ${QUALITY_LABELS[nextQ]}`);
-      }
-    });
+  const applyQualityChange = (nextQ) => {
+    closeAllBarPopovers();
+    if (nextQ === state.quality) return;
+    state.quality = nextQ;
+    syncQualityUI();
+    window.api.saveState({ quality: state.quality });
+    if (state.currentSong && !state.currentSong.localPath && state.currentIndex >= 0) {
+      const curT = audio.currentTime || 0;
+      showToast(`正在切换至 ${QUALITY_LABELS[nextQ]}...`);
+      playQueueIndex(state.currentIndex, curT);
+    } else {
+      showToast(`已设为 ${QUALITY_LABELS[nextQ]}`);
+    }
+  };
+  document.querySelectorAll("#quality-popover .quality-opt").forEach((opt) => {
+    opt.addEventListener("click", () => applyQualityChange(opt.dataset.quality));
+  });
+  document.querySelectorAll("#set-quality-group [data-set-quality]").forEach((btn) => {
+    btn.addEventListener("click", () => applyQualityChange(btn.dataset.setQuality));
   });
   document.getElementById("eq-reset-btn").addEventListener("click", () => {
     ensureAudioGraph();
@@ -2183,9 +2286,12 @@ function bindEvents() {
     });
   });
 
-  // 队列抽屉
+  // 队列抽屉（与评论抽屉互斥）
   const drawer = document.getElementById("queue-drawer");
-  document.getElementById("queue-toggle-btn").addEventListener("click", () => drawer.classList.toggle("hidden"));
+  document.getElementById("queue-toggle-btn").addEventListener("click", () => {
+    const isHidden = drawer.classList.toggle("hidden");
+    if (!isHidden) document.getElementById("comments-drawer").classList.add("hidden");
+  });
   document.getElementById("drawer-close-btn").addEventListener("click", () => drawer.classList.add("hidden"));
   document.getElementById("drawer-clear-btn").addEventListener("click", () => {
     state.queue = [];
@@ -2194,7 +2300,7 @@ function bindEvents() {
     showToast("已清空队列");
   });
 
-  // 播控栏
+  // 播控栏（支持柔和淡入淡出）
   document.getElementById("play-btn").addEventListener("click", () => {
     if (!audio.src) {
       if (state.currentIndex >= 0 && state.queue[state.currentIndex]) {
@@ -2213,8 +2319,22 @@ function bindEvents() {
       return;
     }
     ensureAudioGraph();
-    if (audio.paused) audio.play().catch(() => {});
-    else audio.pause();
+    if (audio.paused) {
+      if (state.crossfade && !audio.muted) {
+        cancelAudioFade();
+        audio.volume = 0.05;
+        audio.play().then(() => fadeAudioTo(state.volume, 240)).catch(() => {});
+      } else {
+        audio.play().catch(() => {});
+      }
+    } else if (state.crossfade && !audio.muted) {
+      fadeAudioTo(0.02, 200, () => {
+        audio.pause();
+        audio.volume = state.volume;
+      });
+    } else {
+      audio.pause();
+    }
   });
   document.getElementById("prev-btn").addEventListener("click", playPrev);
   document.getElementById("next-btn").addEventListener("click", () => playNext(false));
@@ -2264,6 +2384,7 @@ function bindEvents() {
     document.getElementById("vol-ico-off").classList.toggle("hidden", !muted);
   };
   volSlider.addEventListener("input", (e) => {
+    cancelAudioFade();
     const v = Number(e.target.value);
     audio.muted = v === 0;
     audio.volume = v;
@@ -2359,7 +2480,14 @@ function bindEvents() {
     showToast(`音频流波动，正在自动续播 (${state.streamRetryCount}/2)...`);
     playQueueIndex(state.currentIndex, resumeAt, true);
   });
-  audio.addEventListener("ended", () => playNext(true));
+  audio.addEventListener("ended", () => {
+    if (state.sleepMode === "track") {
+      setSleepTimer("0");
+      showToast("本曲已播完，睡眠定时已自动暂停播放");
+      return;
+    }
+    playNext(true);
+  });
   audio.addEventListener("timeupdate", () => {
     if (!isSeeking && audio.duration) {
       const ratio = audio.currentTime / audio.duration;
@@ -2429,26 +2557,24 @@ function bindEvents() {
     } else if (e.key === "Escape") {
       setStageOpen(false);
       drawer.classList.add("hidden");
-      eqPopover.classList.add("hidden");
-      eqToggleBtn.classList.remove("active");
-      qualityPopover.classList.add("hidden");
-      qualityToggleBtn.classList.remove("active");
+      closeAllBarPopovers();
       closeImportPlModal();
       closeReplaceSrcModal();
       closePrompt();
       document.getElementById("pick-pl-modal").classList.add("hidden");
       document.getElementById("vars-modal").classList.add("hidden");
       document.getElementById("updater-modal").classList.add("hidden");
+      document.getElementById("admin-auth-modal").classList.add("hidden");
       document.getElementById("comments-drawer").classList.add("hidden");
     }
-    // 隐藏管理员暗号快捷键：Ctrl + Shift + Alt + M
+    // 隐藏管理员暗号快捷键：Ctrl + Shift + Alt + M（同样需密码校验）
     if (e.ctrlKey && e.shiftKey && e.altKey && e.key.toLowerCase() === "m") {
       e.preventDefault();
-      toggleAdminMode();
+      requestAdminToggle();
     }
   });
 
-  // 隐藏管理员模式（仅作者/运维可见：左上角 Logo 2 秒内连点 5 次 或 Ctrl+Shift+Alt+M）
+  // 隐藏管理员模式（左上角 Sakura 声波 Logo 2 秒内连点 5 次弹窗，验证逻辑完全隔离在主进程/原生层）
   const applyAdminModeUI = () => {
     const on = Boolean(state.adminUnlocked);
     document.getElementById("nav-sources-btn").classList.toggle("hidden", !on);
@@ -2460,22 +2586,101 @@ function bindEvents() {
     renderSearchSourceTabs();
     refreshAllTables();
   };
-  const toggleAdminMode = () => {
-    state.adminUnlocked = !state.adminUnlocked;
-    applyAdminModeUI();
-    showToast(state.adminUnlocked ? "已开启开发者管理模式（音源与推送控制台可见）" : "已切回普通纯净用户模式");
+
+  const adminAuthModal = document.getElementById("admin-auth-modal");
+  const adminAuthBox = document.getElementById("admin-auth-box");
+  const adminPwdInput = document.getElementById("admin-pwd-input");
+  const adminPwdErr = document.getElementById("admin-pwd-err");
+  const adminAuthOkBtn = document.getElementById("admin-auth-ok");
+  let adminAuthBusy = false;
+
+  const closeAdminAuthModal = () => {
+    adminAuthModal.classList.add("hidden");
+    adminPwdInput.value = "";
+    adminPwdErr.classList.add("hidden");
   };
-  let logoClicks = 0;
-  let logoClickTimer = null;
+  const openAdminAuthModal = () => {
+    adminPwdInput.value = "";
+    adminPwdErr.classList.add("hidden");
+    adminAuthModal.classList.remove("hidden");
+    setTimeout(() => adminPwdInput.focus(), 40);
+  };
+  const submitAdminAuth = async () => {
+    if (adminAuthBusy) return;
+    const pwd = adminPwdInput.value.trim();
+    if (!pwd) {
+      adminPwdErr.textContent = "请输入管理员密码";
+      adminPwdErr.classList.remove("hidden");
+      adminPwdInput.focus();
+      return;
+    }
+    adminAuthBusy = true;
+    adminAuthOkBtn.disabled = true;
+    adminAuthOkBtn.textContent = "验证中...";
+    try {
+      const res = await window.api.adminUnlock(pwd);
+      if (res && res.ok) {
+        closeAdminAuthModal();
+        state.adminUnlocked = true;
+        await refreshPluginsAndSources();
+        applyAdminModeUI();
+        showToast("管理员验证通过，已开启管理模式");
+      } else {
+        adminPwdErr.textContent = (res && res.error) || "密码错误，请重新输入";
+        adminPwdErr.classList.remove("hidden");
+        adminAuthBox.classList.remove("shake");
+        void adminAuthBox.offsetWidth;
+        adminAuthBox.classList.add("shake");
+        adminPwdInput.value = "";
+        adminPwdInput.focus();
+      }
+    } catch (err) {
+      adminPwdErr.textContent = cleanError(err) || "验证异常，请重试";
+      adminPwdErr.classList.remove("hidden");
+    } finally {
+      adminAuthBusy = false;
+      adminAuthOkBtn.disabled = false;
+      adminAuthOkBtn.textContent = "解锁";
+    }
+  };
+  const requestAdminToggle = async () => {
+    if (state.adminUnlocked) {
+      state.adminUnlocked = false;
+      await window.api.adminLock().catch(() => {});
+      await refreshPluginsAndSources();
+      applyAdminModeUI();
+      showToast("已退出管理员模式");
+    } else {
+      openAdminAuthModal();
+    }
+  };
+
+  document.getElementById("admin-auth-close").addEventListener("click", closeAdminAuthModal);
+  document.getElementById("admin-auth-cancel").addEventListener("click", closeAdminAuthModal);
+  adminAuthOkBtn.addEventListener("click", submitAdminAuth);
+  adminAuthModal.addEventListener("click", (e) => {
+    if (e.target === adminAuthModal) closeAdminAuthModal();
+  });
+  adminPwdInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      submitAdminAuth();
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      closeAdminAuthModal();
+    } else {
+      adminPwdErr.classList.add("hidden");
+    }
+  });
+
+  let logoClickTimes = [];
   document.getElementById("brand-logo-trigger").addEventListener("click", () => {
-    logoClicks += 1;
-    clearTimeout(logoClickTimer);
-    logoClickTimer = setTimeout(() => {
-      logoClicks = 0;
-    }, 1800);
-    if (logoClicks >= 5) {
-      logoClicks = 0;
-      toggleAdminMode();
+    const now = Date.now();
+    logoClickTimes = logoClickTimes.filter((t) => now - t <= 2000);
+    logoClickTimes.push(now);
+    if (logoClickTimes.length >= 5) {
+      logoClickTimes = [];
+      requestAdminToggle();
     }
   });
 
@@ -2492,8 +2697,7 @@ function bindEvents() {
 
   const formatCommentCount = (n) => {
     if (!n || n <= 0) return "";
-    if (n >= 10000) return `${(n / 10000).toFixed(1)}w`;
-    if (n > 999) return "999+";
+    if (n > 99) return "99+";
     return String(n);
   };
   const commentBucketKey = (song) => (song ? `${song.title || ""}::${song.artist || ""}` : "");
@@ -2503,6 +2707,8 @@ function bindEvents() {
     commentCountBadge.textContent = txt;
     commentCountBadge.classList.toggle("hidden", !txt);
   };
+
+  const THUMB_SVG = `<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3zM7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3"/></svg>`;
 
   const renderCommentsList = () => {
     const song = activeCommentSong || state.currentSong;
@@ -2520,24 +2726,25 @@ function bindEvents() {
         : state.commentData.comments || [];
 
     const totalAll = (state.commentData.total || 0) + localList.length;
-    document.getElementById("comments-title").textContent = song.title || "歌曲评论";
-    document.getElementById("comments-sub").textContent = `${song.artist || "未知歌手"} · 共 ${totalAll} 条评论`;
+    document.getElementById("comments-title").textContent = song.title || "评论";
+    document.getElementById("comments-sub").textContent = `${song.artist || "未知歌手"} · ${totalAll} 条`;
     updateCommentBadge(totalAll);
 
     const merged = [...localList, ...remoteList];
     if (!merged.length) {
-      commentsListEl.innerHTML = `<div class="empty-box" style="padding:48px 16px;">暂无评论，快来抢占沙发写下第一条乐评吧</div>`;
+      commentsListEl.innerHTML = `<div class="empty-box" style="padding:48px 16px;">暂无评论，写下第一句乐评吧</div>`;
       return;
     }
 
     const html = merged
       .map((c) => {
         const liked = state.likedCommentIds.has(c.id);
-        const likeNum = (Number(c.likedCount) || 0) + (liked && !c.isSelf ? 1 : 0);
+        const baseCount = Number(c.likedCount) || 0;
+        const likeNum = c.isSelf ? (liked ? 1 : 0) : baseCount + (liked ? 1 : 0);
         const avatarHtml = c.avatar
           ? `<img loading="lazy" decoding="async" src="${escapeHtml(c.avatar)}" onerror="this.remove()" />`
           : escapeHtml((c.user || "S").slice(0, 1).toUpperCase());
-        const metaRight = [c.timeStr, c.ip ? `IP属地：${c.ip}` : ""].filter(Boolean).join(" · ");
+        const metaLeft = [c.timeStr, c.ip ? c.ip : ""].filter(Boolean).join(" · ");
         return `
           <div class="cmt-card" data-cid="${escapeHtml(c.id)}">
             <div class="cmt-avatar">${avatarHtml}</div>
@@ -2553,9 +2760,9 @@ function bindEvents() {
                   : ""
               }
               <div class="cmt-foot">
-                <span>${escapeHtml(metaRight || "刚刚")}</span>
-                <button class="cmt-like-btn ${liked ? "liked" : ""}" data-cid="${escapeHtml(c.id)}">
-                  <span>👍</span><span>${likeNum > 0 ? likeNum : "赞"}</span>
+                <span>${escapeHtml(metaLeft || "刚刚")}</span>
+                <button class="cmt-like-btn ${liked ? "liked" : ""}" data-cid="${escapeHtml(c.id)}" data-base="${baseCount}" data-self="${c.isSelf ? "1" : "0"}">
+                  ${THUMB_SVG}<span class="cmt-like-num">${likeNum > 0 ? likeNum : ""}</span>
                 </button>
               </div>
             </div>
@@ -2566,44 +2773,56 @@ function bindEvents() {
 
     const moreHtml =
       state.commentTab === "new" && state.commentData.hasMore
-        ? `<button id="cmt-load-more-btn" class="glass-btn" style="width:100%;height:32px;font-size:12px;">加载更多评论</button>`
+        ? `<button id="cmt-load-more-btn" class="glass-btn" style="width:100%;height:30px;margin:8px 0;font-size:11.5px;">加载更多</button>`
         : "";
     commentsListEl.innerHTML = html + moreHtml;
-
-    commentsListEl.querySelectorAll(".cmt-like-btn").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const cid = btn.dataset.cid;
-        if (state.likedCommentIds.has(cid)) state.likedCommentIds.delete(cid);
-        else state.likedCommentIds.add(cid);
-        // 同步本地自己评论的赞数
-        const curLocal = state.userComments[bKey] || [];
-        const hitLocal = curLocal.find((x) => x.id === cid);
-        if (hitLocal) hitLocal.likedCount = state.likedCommentIds.has(cid) ? 1 : 0;
-        saveStateDebounced({
-          likedCommentIds: [...state.likedCommentIds].slice(-500),
-          userComments: state.userComments,
-        });
-        renderCommentsList();
-      });
-    });
-
-    commentsListEl.querySelectorAll(".cmt-del-btn").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const cid = btn.dataset.cid;
-        state.userComments[bKey] = (state.userComments[bKey] || []).filter((x) => x.id !== cid);
-        saveStateDebounced({ userComments: state.userComments });
-        renderCommentsList();
-        showToast("已删除评论");
-      });
-    });
-
-    const moreBtn = document.getElementById("cmt-load-more-btn");
-    if (moreBtn) {
-      moreBtn.addEventListener("click", () => {
-        loadCommentsForSong(song, state.commentPage + 1, true);
-      });
-    }
   };
+
+  // 评论区事件委托（点赞局部更新零闪烁、不丢滚动位置）
+  commentsListEl.addEventListener("click", (e) => {
+    const song = activeCommentSong || state.currentSong;
+    if (!song) return;
+    const bKey = commentBucketKey(song);
+
+    const likeBtn = e.target.closest(".cmt-like-btn");
+    if (likeBtn) {
+      const cid = likeBtn.dataset.cid;
+      const isSelf = likeBtn.dataset.self === "1";
+      const baseCount = Number(likeBtn.dataset.base) || 0;
+      const nowLiked = !state.likedCommentIds.has(cid);
+      if (nowLiked) state.likedCommentIds.add(cid);
+      else state.likedCommentIds.delete(cid);
+
+      if (isSelf) {
+        const hitLocal = (state.userComments[bKey] || []).find((x) => x.id === cid);
+        if (hitLocal) hitLocal.likedCount = nowLiked ? 1 : 0;
+      }
+      likeBtn.classList.toggle("liked", nowLiked);
+      const nextNum = isSelf ? (nowLiked ? 1 : 0) : baseCount + (nowLiked ? 1 : 0);
+      const numEl = likeBtn.querySelector(".cmt-like-num");
+      if (numEl) numEl.textContent = nextNum > 0 ? String(nextNum) : "";
+
+      saveStateDebounced({
+        likedCommentIds: [...state.likedCommentIds].slice(-500),
+        userComments: state.userComments,
+      });
+      return;
+    }
+
+    const delBtn = e.target.closest(".cmt-del-btn");
+    if (delBtn) {
+      const cid = delBtn.dataset.cid;
+      state.userComments[bKey] = (state.userComments[bKey] || []).filter((x) => x.id !== cid);
+      saveStateDebounced({ userComments: state.userComments });
+      renderCommentsList();
+      showToast("已删除评论");
+      return;
+    }
+
+    if (e.target.closest("#cmt-load-more-btn")) {
+      loadCommentsForSong(song, state.commentPage + 1, true);
+    }
+  });
 
   window.loadCommentsForSong = async (song, page = 1, append = false) => {
     if (!song) return;
@@ -2665,7 +2884,6 @@ function bindEvents() {
     openCommentsForSong(state.currentSong);
   };
   commentToggleBtn.addEventListener("click", toggleCommentsDrawer);
-  document.getElementById("stage-comment-btn").addEventListener("click", toggleCommentsDrawer);
   document.getElementById("comments-close-btn").addEventListener("click", () => commentsDrawer.classList.add("hidden"));
   document.getElementById("comments-refresh-btn").addEventListener("click", () => {
     const s = activeCommentSong || state.currentSong;
@@ -2714,9 +2932,176 @@ function bindEvents() {
     if (e.key === "Enter") submitUserComment();
   });
 
-  // 打开队列抽屉时与评论抽屉互斥
-  document.getElementById("queue-toggle-btn").addEventListener("click", () => {
-    if (!drawer.classList.contains("hidden")) commentsDrawer.classList.add("hidden");
+  // ==================== 设置中心实用功能（睡眠定时、倍速、淡入淡出、托盘关闭、歌单备份与清理） ====================
+  let sleepInterval = null;
+  const setSleepStatusEl = document.getElementById("set-sleep-status");
+  const updateSleepStatusText = () => {
+    if (!setSleepStatusEl) return;
+    if (state.sleepMode === "track") {
+      setSleepStatusEl.textContent = "已开启 · 当前歌曲播放完毕后自动暂停";
+      return;
+    }
+    if (state.sleepEndAt > Date.now()) {
+      const remainSec = Math.max(0, Math.ceil((state.sleepEndAt - Date.now()) / 1000));
+      const m = Math.floor(remainSec / 60);
+      const s = remainSec % 60;
+      setSleepStatusEl.textContent = `倒计时 ${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")} 后自动暂停`;
+    } else {
+      setSleepStatusEl.textContent = "未开启";
+    }
+  };
+  const setSleepTimer = (mode) => {
+    clearInterval(sleepInterval);
+    sleepInterval = null;
+    state.sleepMode = String(mode || "0");
+    state.sleepEndAt = 0;
+    document.querySelectorAll("#set-sleep-group [data-sleep]").forEach((el) => {
+      el.classList.toggle("active", el.dataset.sleep === state.sleepMode);
+    });
+    if (state.sleepMode === "15" || state.sleepMode === "30" || state.sleepMode === "60") {
+      const mins = Number(state.sleepMode);
+      state.sleepEndAt = Date.now() + mins * 60 * 1000;
+      sleepInterval = setInterval(() => {
+        if (Date.now() >= state.sleepEndAt) {
+          clearInterval(sleepInterval);
+          sleepInterval = null;
+          state.sleepMode = "0";
+          state.sleepEndAt = 0;
+          document.querySelectorAll("#set-sleep-group [data-sleep]").forEach((el) => {
+            el.classList.toggle("active", el.dataset.sleep === "0");
+          });
+          updateSleepStatusText();
+          if (!audio.paused) {
+            fadeAudioTo(0.02, 450, () => {
+              audio.pause();
+              audio.volume = state.volume;
+            });
+          }
+          showToast("睡眠定时已到，已自动暂停播放");
+        } else {
+          updateSleepStatusText();
+        }
+      }, 1000);
+      showToast(`已设睡眠定时：${mins} 分钟后自动暂停`);
+    } else if (state.sleepMode === "track") {
+      showToast("已设睡眠定时：播完当前歌曲后自动暂停");
+    }
+    updateSleepStatusText();
+  };
+  document.querySelectorAll("#set-sleep-group [data-sleep]").forEach((btn) => {
+    btn.addEventListener("click", () => setSleepTimer(btn.dataset.sleep));
+  });
+
+  document.querySelectorAll("#set-rate-group [data-rate]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      applyPlaybackRate(Number(btn.dataset.rate));
+      showToast(`播放倍速：${state.playbackRate}x`);
+    });
+  });
+
+  document.getElementById("set-crossfade-toggle").addEventListener("change", (e) => {
+    state.crossfade = e.target.checked;
+    window.api.saveState({ crossfade: state.crossfade });
+    showToast(state.crossfade ? "已开启柔和淡入淡出" : "已关闭淡入淡出");
+  });
+
+  document.getElementById("set-autoresume-toggle").addEventListener("change", (e) => {
+    state.autoResume = e.target.checked;
+    window.api.saveState({ autoResume: state.autoResume });
+    showToast(state.autoResume ? "下次启动将自动恢复上次播放进度" : "已关闭启动自动恢复进度");
+  });
+
+  document.querySelectorAll("#set-close-group [data-close-tray]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.closeToTray = btn.dataset.closeTray === "1";
+      document.querySelectorAll("#set-close-group [data-close-tray]").forEach((el) => {
+        el.classList.toggle("active", (el.dataset.closeTray === "1") === state.closeToTray);
+      });
+      window.api.saveState({ closeToTray: state.closeToTray });
+      showToast(state.closeToTray ? "关闭窗口时将最小化到系统托盘继续听歌" : "关闭窗口时将直接退出软件");
+    });
+  });
+
+  document.getElementById("set-choose-dir-btn").addEventListener("click", async () => {
+    const res = await window.api.chooseDownloadDir();
+    if (res && res.ok) {
+      state.downloadDir = res.dir;
+      updateBadges();
+      showToast(`下载目录已更新：${res.dir}`);
+    }
+  });
+  document.getElementById("set-open-dir-btn").addEventListener("click", () => {
+    window.api.openFolder(state.downloadDir);
+  });
+
+  document.getElementById("set-export-backup-btn").addEventListener("click", async () => {
+    try {
+      const res = await window.api.exportBackup();
+      if (res && res.ok) {
+        showToast(`备份成功：已导出 ${res.favCount} 首收藏与 ${res.plCount} 个歌单`);
+      }
+    } catch (err) {
+      showToast(`导出失败：${cleanError(err)}`);
+    }
+  });
+  document.getElementById("set-import-backup-btn").addEventListener("click", async () => {
+    try {
+      const res = await window.api.importBackup();
+      if (!res || res.canceled || !res.ok) return;
+      // 合并去重收藏
+      const favMap = new Map(state.favorites.map((s) => [songKey(s), s]));
+      let addedFav = 0;
+      for (const s of res.favorites || []) {
+        const k = songKey(s);
+        if (k && !favMap.has(k)) {
+          favMap.set(k, s);
+          addedFav += 1;
+        }
+      }
+      state.favorites = [...favMap.values()];
+      // 合并自建歌单（按名称合并歌曲或新建）
+      let addedPl = 0;
+      for (const pl of res.playlists || []) {
+        if (!pl || !pl.name) continue;
+        const exist = state.playlists.find((x) => x.name === pl.name);
+        if (exist) {
+          const map = new Map((exist.songs || []).map((s) => [songKey(s), s]));
+          for (const s of pl.songs || []) {
+            const k = songKey(s);
+            if (k && !map.has(k)) map.set(k, s);
+          }
+          exist.songs = [...map.values()];
+        } else {
+          state.playlists.push({
+            id: pl.id || `pl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            name: pl.name,
+            songs: Array.isArray(pl.songs) ? pl.songs : [],
+          });
+          addedPl += 1;
+        }
+      }
+      window.api.saveState({ favorites: state.favorites, playlists: state.playlists });
+      renderPlaylistNav();
+      updateBadges();
+      refreshAllTables(true);
+      showToast(`恢复完成：新增 ${addedFav} 首收藏、${addedPl} 个歌单`);
+    } catch (err) {
+      showToast(`导入失败：${cleanError(err)}`);
+    }
+  });
+
+  document.getElementById("set-clear-search-btn").addEventListener("click", () => {
+    state.searchHistory = [];
+    window.api.saveState({ searchHistory: [] });
+    updateBadges();
+    showToast("已清空搜索历史");
+  });
+  document.getElementById("set-clear-recent-btn").addEventListener("click", () => {
+    state.recent = [];
+    window.api.saveState({ recent: [] });
+    updateBadges();
+    refreshAllTables(true);
+    showToast("已清空最近播放记录");
   });
 
   // 监听远端静默热推送音源更新，完全无感刷新引擎
@@ -2842,6 +3227,13 @@ function bindEvents() {
   };
 
   updaterNavBtn.addEventListener("click", openUpdaterModal);
+  const setCheckUpdBtn = document.getElementById("set-check-update-btn");
+  if (setCheckUpdBtn) {
+    setCheckUpdBtn.addEventListener("click", async () => {
+      await openUpdaterModal();
+      window.api.checkForUpdates("").catch(() => {});
+    });
+  }
   document.getElementById("updater-close").addEventListener("click", () => updaterModal.classList.add("hidden"));
   document.getElementById("upb-later-btn").addEventListener("click", () => pushBanner.classList.add("hidden"));
   document.getElementById("upb-now-btn").addEventListener("click", () => {
@@ -2849,22 +3241,27 @@ function bindEvents() {
     openUpdaterModal();
   });
   document.getElementById("updater-save-btn").addEventListener("click", async () => {
-    await window.api.saveUpdaterConfig({
-      updateFeedUrl: updaterFeedInput.value.trim(),
-      autoCheckUpdate: updaterAutoToggle.checked,
-    });
-    showToast("已保存更新推送配置");
+    try {
+      await window.api.saveUpdaterConfig({
+        updateFeedUrl: updaterFeedInput.value.trim(),
+        autoCheckUpdate: updaterAutoToggle.checked,
+      });
+      showToast("已保存更新推送配置");
+    } catch (err) {
+      showToast(cleanError(err));
+    }
   });
   updaterAutoToggle.addEventListener("change", async () => {
-    await window.api.saveUpdaterConfig({
-      updateFeedUrl: updaterFeedInput.value.trim(),
-      autoCheckUpdate: updaterAutoToggle.checked,
-    });
+    const payload = { autoCheckUpdate: updaterAutoToggle.checked };
+    if (state.adminUnlocked) {
+      payload.updateFeedUrl = updaterFeedInput.value.trim();
+    }
+    await window.api.saveUpdaterConfig(payload);
     showToast(updaterAutoToggle.checked ? "已开启后台实时推送更新" : "已关闭后台自动检查");
   });
   updaterCheckBtn.addEventListener("click", async () => {
-    const feed = updaterFeedInput.value.trim();
-    if (feed) {
+    const feed = state.adminUnlocked ? updaterFeedInput.value.trim() : "";
+    if (state.adminUnlocked && feed) {
       await window.api.saveUpdaterConfig({
         updateFeedUrl: feed,
         autoCheckUpdate: updaterAutoToggle.checked,
@@ -2909,9 +3306,20 @@ async function bootstrap() {
   state.playMode = saved.playMode || "list";
   state.quality = saved.quality || "standard";
   state.volume = typeof saved.volume === "number" ? saved.volume : 0.85;
+  state.playbackRate = Number(saved.playbackRate) || 1;
+  state.crossfade = saved.crossfade !== false;
+  state.autoResume = saved.autoResume !== false;
+  state.closeToTray = Boolean(saved.closeToTray);
 
-  // 恢复上次播放队列、曲目信息与进度（静默就绪，点击播放键或空格键原地续听）
-  if (Array.isArray(saved.lastQueue) && saved.lastQueue.length > 0) {
+  // 同步设置页控件初始状态
+  document.getElementById("set-crossfade-toggle").checked = state.crossfade;
+  document.getElementById("set-autoresume-toggle").checked = state.autoResume;
+  document.querySelectorAll("#set-close-group [data-close-tray]").forEach((el) => {
+    el.classList.toggle("active", (el.dataset.closeTray === "1") === state.closeToTray);
+  });
+
+  // 恢复上次播放队列、曲目信息与进度（仅在开启「启动恢复上次进度」时生效）
+  if (state.autoResume && Array.isArray(saved.lastQueue) && saved.lastQueue.length > 0) {
     state.queue = saved.lastQueue;
     const idx =
       typeof saved.lastIndex === "number" && saved.lastIndex >= 0 && saved.lastIndex < saved.lastQueue.length
@@ -2951,6 +3359,7 @@ async function bootstrap() {
   applyTheme(saved.theme || "dark", false);
   applyStageStyle(saved.stageStyle || "modern", false);
   applyEq(saved.eqPreset || "flat", false);
+  applyPlaybackRate(state.playbackRate, false);
 
   renderPlaylistNav();
   renderQueueDrawer();
@@ -2965,16 +3374,24 @@ async function bootstrap() {
       if (info && info.version) {
         document.getElementById("updater-ver-badge").textContent = `v${info.version}`;
         document.getElementById("updater-cur-ver").textContent = `v${info.version}`;
+        const setVerEl = document.getElementById("set-version-text");
+        if (setVerEl) setVerEl.textContent = `当前版本 v${info.version} · 公益交流 QQ 群 554849242`;
       }
     })
     .catch(() => {});
 
-  // 50ms 高频实时同步，配合无限制刷新率确保主窗、桌面歌词与任务栏歌词零延迟跟词
+  // 仅在播放中且全屏舞台或桌面/任务栏歌词处于开启态时按 100ms 精准同步，避免后台无意义空转
+  const stageOverlayEl = document.getElementById("stage-overlay");
+  const deskLrcBtn = document.getElementById("desktop-lyric-btn");
+  const barLrcBtn = document.getElementById("taskbar-lyric-btn");
   setInterval(() => {
-    if (!audio.paused && audio.duration) {
-      syncLyric(audio.currentTime);
-    }
-  }, 50);
+    if (audio.paused || !audio.duration) return;
+    const needSync =
+      (stageOverlayEl && !stageOverlayEl.classList.contains("hidden")) ||
+      (deskLrcBtn && deskLrcBtn.classList.contains("active")) ||
+      (barLrcBtn && barLrcBtn.classList.contains("active"));
+    if (needSync) syncLyric(audio.currentTime);
+  }, 100);
 }
 
 bootstrap();

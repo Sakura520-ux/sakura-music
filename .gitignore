@@ -1,5 +1,6 @@
 node_modules/
 dist/
+.src-backup-tmp/
 mobile/node_modules/
 mobile/www/
 mobile/android/
