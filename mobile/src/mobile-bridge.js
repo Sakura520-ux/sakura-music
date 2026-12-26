@@ -960,11 +960,13 @@
     isMobileOtaStaging = true;
     try {
       const ghMatch = String(otaInfo.mobile.url).match(/^https?:\/\/github\.com\/([^/\s]+)\/([^/\s#?]+)/i);
+      const extraCdn = Array.isArray(otaInfo.mobile.cdnUrls) ? otaInfo.mobile.cdnUrls : [];
       const urls = buildMobileMirrorUrls(
         otaInfo.mobile.url,
         ghMatch ? ghMatch[1] : "",
         ghMatch ? ghMatch[2] : "",
-        "ota-mobile.json"
+        "ota-mobile.json",
+        extraCdn
       );
       let bundle = null;
       let lastErr = null;
@@ -1028,7 +1030,20 @@
         const repo = gh[2].replace(/\.git$/i, "");
         const relJson = `https://github.com/${owner}/${repo}/releases/latest/download/update.json`;
         const ts = Date.now();
+        // 先读 jsDelivr 实时版本列表 API，精准拿到最新版本号并直拉零缓存的不可变 @ota-vX.Y.Z 路径
+        let latestTagVer = "";
+        try {
+          const pkgRes = await nativeRequest(`https://data.jsdelivr.com/v1/packages/gh/${owner}/${repo}`, { timeout: 6000 });
+          const pkgMeta = parseJsonLoose(pkgRes.data);
+          const vers = Array.isArray(pkgMeta?.versions) ? pkgMeta.versions.map((x) => String(x?.version || "")).filter(Boolean) : [];
+          if (vers.length) {
+            vers.sort((a, b) => compareVer(b, a));
+            latestTagVer = String(vers[0]).replace(/^v/i, "");
+          }
+        } catch (_) {}
+
         const candidates = [
+          ...(latestTagVer ? MOBILE_CDN_HOSTS.map((h) => `${h}/gh/${owner}/${repo}@ota-v${latestTagVer}/update.json`) : []),
           ...MOBILE_CDN_HOSTS.map((h) => `${h}/gh/${owner}/${repo}@ota-dist/update.json?_t=${ts}`),
           `${relJson}?_t=${ts}`,
         ];
@@ -1052,7 +1067,11 @@
                 const uj = parseJsonLoose(r.data);
                 if (uj && (uj.version || uj.ota)) {
                   hits.push(uj);
-                  if (!settleTimer) settleTimer = setTimeout(finish, 600);
+                  if (latestTagVer && compareVer(uj.version, latestTagVer) >= 0) {
+                    finish();
+                  } else if (!settleTimer) {
+                    settleTimer = setTimeout(finish, 1800);
+                  }
                 }
               })
               .catch(() => {})
@@ -1984,10 +2003,11 @@
       await syncNativeOtaInfo();
       const st = loadStateLocal();
       const effectiveVer = compareVer(activeWebVer, activeNativeVer) > 0 ? activeWebVer : activeNativeVer;
+      const validStaged = stagedOtaVersion && compareVer(stagedOtaVersion, effectiveVer) > 0 ? stagedOtaVersion : "";
       return {
         version: effectiveVer,
         nativeVersion: activeNativeVer,
-        stagedOtaVersion,
+        stagedOtaVersion: validStaged,
         updateFeedUrl: _isMobileAdminActive() ? (st.updateFeedUrl || META.defaultUpdateFeedUrl || "") : "",
         autoCheckUpdate: st.autoCheckUpdate !== false,
         latestInfo: latestUpdateInfo,
@@ -2089,12 +2109,18 @@
       return { ok: true };
     },
     otaMarkReady: async () => {
+      await syncNativeOtaInfo();
+      const effectiveVer = compareVer(activeWebVer, activeNativeVer) > 0 ? activeWebVer : activeNativeVer;
+      if (stagedOtaVersion && compareVer(stagedOtaVersion, effectiveVer) <= 0) {
+        stagedOtaVersion = "";
+      }
       if (CapOta && typeof CapOta.markReady === "function") {
         await CapOta.markReady().catch(() => {});
       }
       return { ok: true };
     },
     otaApplyNow: async () => {
+      stagedOtaVersion = "";
       if (CapOta && typeof CapOta.applyNow === "function") {
         await CapOta.applyNow();
         return { ok: true };
@@ -2144,6 +2170,19 @@
     const themeObs = new MutationObserver(syncStatusBar);
     themeObs.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
     syncStatusBar();
+
+    // 手机从后台切回前台时，若距离上次检查超过 60 秒自动静默复查更新，保证即时收到新版本推送
+    let lastResumeCheckAt = Date.now();
+    if (CapApp && typeof CapApp.addListener === "function") {
+      CapApp.addListener("appStateChange", (st) => {
+        if (st && st.isActive && Date.now() - lastResumeCheckAt > 60000) {
+          lastResumeCheckAt = Date.now();
+          if (loadStateLocal().autoCheckUpdate !== false) {
+            checkMobileUpdate("", true);
+          }
+        }
+      });
+    }
 
     // Android 物理返回键智能逐层收起（弹窗 -> 菜单 -> 抽屉 -> 全屏舞台 -> 页面历史栈返回 -> 退到后台）
     if (CapApp && typeof CapApp.addListener === "function") {

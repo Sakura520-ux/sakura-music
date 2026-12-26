@@ -3796,6 +3796,16 @@ function bindEvents() {
     }
   };
 
+  const compareVerStr = (a, b) => {
+    const pa = String(a || "0").replace(/^v/i, "").split(".").map((n) => parseInt(n, 10) || 0);
+    const pb = String(b || "0").replace(/^v/i, "").split(".").map((n) => parseInt(n, 10) || 0);
+    for (let i = 0; i < Math.max(pa.length, pb.length, 3); i++) {
+      if ((pa[i] || 0) > (pb[i] || 0)) return 1;
+      if ((pa[i] || 0) < (pb[i] || 0)) return -1;
+    }
+    return 0;
+  };
+
   const applyUpdaterStatus = (data) => {
     if (!data) return;
     if (data.currentVersion) {
@@ -3803,6 +3813,25 @@ function bindEvents() {
       if (updaterPhase !== "available" && updaterPhase !== "downloaded" && updaterPhase !== "ota-ready") {
         updaterVerBadge.textContent = `v${data.currentVersion}`;
       }
+    }
+    // 终极防死循环门禁：如果目标版本号不严格大于当前版本号，绝不弹强制更新！
+    if (
+      (data.state === "ota-ready" || data.state === "available") &&
+      data.latestVersion &&
+      data.currentVersion &&
+      compareVerStr(data.latestVersion, data.currentVersion) <= 0
+    ) {
+      updaterPhase = "idle";
+      setForceUpdateMode(false);
+      updaterNavBtn.classList.remove("has-update");
+      updaterVerBadge.textContent = `v${data.currentVersion}`;
+      updaterBadge.textContent = "已是最新";
+      updaterStatusText.textContent = `当前已是最新版本 v${data.currentVersion}`;
+      updaterNotesBox.classList.add("hidden");
+      updaterActionBtn.classList.add("hidden");
+      updaterCheckBtn.disabled = false;
+      pushBanner.classList.add("hidden");
+      return;
     }
     if (data.state === "checking") {
       updaterBadge.textContent = "检测中...";
@@ -3906,15 +3935,19 @@ function bindEvents() {
         mEl.textContent = `云端加密托管引擎：${mInfo.ready ? `已就绪 (${mInfo.count} 条线路 · ${mInfo.sourcesVersion})` : "未就绪"}`;
       }
     }
-    if (info.stagedOtaVersion) {
+    if (info.stagedOtaVersion && compareVerStr(info.stagedOtaVersion, info.version) > 0) {
       applyUpdaterStatus({
         state: "ota-ready",
         currentVersion: info.version,
         latestVersion: info.stagedOtaVersion,
         notes: info.latestInfo?.notes || "",
       });
-    } else if (info.downloadedInstallerPath) {
-      applyUpdaterStatus({ state: "downloaded", currentVersion: info.version, latestVersion: info.latestInfo?.version || "" });
+    } else if (
+      info.downloadedInstallerPath &&
+      info.latestInfo?.version &&
+      compareVerStr(info.latestInfo.version, info.version) > 0
+    ) {
+      applyUpdaterStatus({ state: "downloaded", currentVersion: info.version, latestVersion: info.latestInfo.version });
     }
     updaterModal.classList.remove("hidden");
   };

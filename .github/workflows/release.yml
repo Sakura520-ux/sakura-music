@@ -240,7 +240,10 @@ jobs:
               "https://cdn.jsdelivr.net",
               "https://fastly.jsdelivr.net",
             ];
-            const androidCdnUrls = cdnHosts.map((h) => `${h}/gh/${process.env.REPO_SLUG}@ota-dist/Sakura-latest.apk`);
+            const otaRef = `ota-v${ver}`;
+            const androidCdnUrls = cdnHosts.map((h) => `${h}/gh/${process.env.REPO_SLUG}@${otaRef}/Sakura-latest.apk`);
+            const desktopOtaCdnUrls = cdnHosts.map((h) => `${h}/gh/${process.env.REPO_SLUG}@${otaRef}/${otaDesk}`);
+            const mobileOtaCdnUrls = cdnHosts.map((h) => `${h}/gh/${process.env.REPO_SLUG}@${otaRef}/${otaMob}`);
             const manifest = {
               version: ver,
               pubDate: new Date().toISOString(),
@@ -258,11 +261,12 @@ jobs:
               ota: {
                 webVersion: ver,
                 minNativeVersion: "1.0.11",
+                cdnRef: otaRef,
                 desktop: fs.existsSync(`${dir}/${otaDesk}`)
-                  ? { url: `${base}/${otaDesk}`, sha256: sha(otaDesk), size: sz(otaDesk) }
+                  ? { url: `${base}/${otaDesk}`, cdnUrls: desktopOtaCdnUrls, sha256: sha(otaDesk), size: sz(otaDesk) }
                   : null,
                 mobile: fs.existsSync(`${dir}/${otaMob}`)
-                  ? { url: `${base}/${otaMob}`, sha256: sha(otaMob), size: sz(otaMob) }
+                  ? { url: `${base}/${otaMob}`, cdnUrls: mobileOtaCdnUrls, sha256: sha(otaMob), size: sz(otaMob) }
                   : null
               },
               force: true,
@@ -307,7 +311,9 @@ jobs:
           git config user.email "bot@sakura.local"
           git add update.json ota-desktop.json ota-mobile.json Sakura-latest.apk
           git commit -m "chore(ota): publish CDN channel v${BUILD_VER}"
+          git tag -f "ota-v${BUILD_VER}"
           git push --force "https://x-access-token:${GH_TOKEN}@github.com/${REPO_SLUG}.git" ota-dist:ota-dist
+          git push --force "https://x-access-token:${GH_TOKEN}@github.com/${REPO_SLUG}.git" "refs/tags/ota-v${BUILD_VER}:refs/tags/ota-v${BUILD_VER}"
           curl -fsSL "https://purge.jsdelivr.net/gh/${REPO_SLUG}@ota-dist/update.json" || true
           curl -fsSL "https://purge.jsdelivr.net/gh/${REPO_SLUG}@ota-dist/ota-desktop.json" || true
           curl -fsSL "https://purge.jsdelivr.net/gh/${REPO_SLUG}@ota-dist/ota-mobile.json" || true

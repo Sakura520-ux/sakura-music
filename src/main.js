@@ -5,7 +5,7 @@ const http = require("http");
 const https = require("https");
 const crypto = require("crypto");
 const PluginManager = require("./plugin-manager");
-const { LiveUpdater, DEFAULT_UPDATE_FEED_URL } = require("./updater");
+const { LiveUpdater, compareVersions, DEFAULT_UPDATE_FEED_URL } = require("./updater");
 const { AdminAuthGuard } = require("./admin-auth");
 
 // 单实例保护：防止误双击打开多个窗口导致本地状态互相覆盖
@@ -1431,10 +1431,15 @@ app.whenReady().then(async () => {
         }
       }
     } catch (_) {}
-    return { ok: true, webVersion: activeOtaWebVersion || app.getVersion() };
+    const effVer = liveUpdater.getEffectiveVersion();
+    if (liveUpdater.stagedOtaVersion && compareVersions(liveUpdater.stagedOtaVersion, effVer) <= 0) {
+      liveUpdater.stagedOtaVersion = "";
+    }
+    return { ok: true, webVersion: effVer };
   });
 
   ipcMain.handle("ota:apply-now", () => {
+    liveUpdater.stagedOtaVersion = "";
     loadMainRendererWithGuard();
     return { ok: true };
   });
@@ -1442,10 +1447,15 @@ app.whenReady().then(async () => {
   ipcMain.handle("updater:get-info", (_, token) => {
     const st = readPlayerState();
     const isAdmin = adminAuth.verifyToken(token);
+    const effVer = liveUpdater.getEffectiveVersion();
+    const stagedVer =
+      liveUpdater.stagedOtaVersion && compareVersions(liveUpdater.stagedOtaVersion, effVer) > 0
+        ? liveUpdater.stagedOtaVersion
+        : "";
     return {
-      version: liveUpdater.getEffectiveVersion(),
+      version: effVer,
       nativeVersion: app.getVersion(),
-      stagedOtaVersion: liveUpdater.stagedOtaVersion || "",
+      stagedOtaVersion: stagedVer,
       updateFeedUrl: isAdmin ? st.updateFeedUrl || DEFAULT_UPDATE_FEED_URL || "" : "",
       autoCheckUpdate: st.autoCheckUpdate !== false,
       latestInfo: liveUpdater.latestInfo,

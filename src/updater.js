@@ -90,9 +90,11 @@ function parseManifestObject(obj, baseUrl) {
     ? {
         webVersion: normalizeVersion(rawOta.webVersion || obj.version || "0.0.0"),
         minNativeVersion: normalizeVersion(rawOta.minNativeVersion || "1.0.3"),
+        cdnRef: String(rawOta.cdnRef || "").trim(),
         desktop: rawOta.desktop?.url
           ? {
               url: resolveDownloadUrl(rawOta.desktop.url, baseUrl),
+              cdnUrls: Array.isArray(rawOta.desktop.cdnUrls) ? rawOta.desktop.cdnUrls : [],
               sha256: String(rawOta.desktop.sha256 || "").trim().toLowerCase(),
               size: Number(rawOta.desktop.size) || 0,
             }
@@ -100,6 +102,7 @@ function parseManifestObject(obj, baseUrl) {
         mobile: rawOta.mobile?.url
           ? {
               url: resolveDownloadUrl(rawOta.mobile.url, baseUrl),
+              cdnUrls: Array.isArray(rawOta.mobile.cdnUrls) ? rawOta.mobile.cdnUrls : [],
               sha256: String(rawOta.mobile.sha256 || "").trim().toLowerCase(),
               size: Number(rawOta.mobile.size) || 0,
             }
@@ -163,12 +166,24 @@ async function fetchUpdateManifest(feedUrl) {
     const repo = (ghRepoMatch ? ghRepoMatch[2] : raw.match(/repos\/([^/]+)\/([^/]+)/i)?.[2] || "").replace(/\.git$/i, "");
     const releaseLatestJson = `https://github.com/${owner}/${repo}/releases/latest/download/update.json`;
     const ts = Date.now();
+    // 优先通过 jsDelivr 实时版本列表 API 拿到最新版本号，直接拼接不可变 @ota-vX.Y.Z 路径彻底消除 CDN 旧缓存！
+    let latestTagVer = "";
+    try {
+      const pkgMeta = await smartFetchJson(`https://data.jsdelivr.com/v1/packages/gh/${owner}/${repo}`, 5500);
+      const vers = Array.isArray(pkgMeta?.versions) ? pkgMeta.versions.map((x) => String(x?.version || "")).filter(Boolean) : [];
+      if (vers.length) {
+        vers.sort((a, b) => compareVersions(b, a));
+        latestTagVer = normalizeVersion(vers[0]);
+      }
+    } catch (_) {}
+
     const candidates = [
+      ...(latestTagVer ? CDN_HOSTS.map((h) => `${h}/gh/${owner}/${repo}@ota-v${latestTagVer}/update.json`) : []),
       ...CDN_HOSTS.map((h) => `${h}/gh/${owner}/${repo}@ota-dist/update.json?_t=${ts}`),
       `${releaseLatestJson}?_t=${ts}`,
     ];
 
-    // 并发竞速所有候选通道：取全部成功返回中版本号最新的那一份（首个成功后再等 600ms 让更实时节点有机会胜出）
+    // 并发竞速所有候选通道：优先立即采纳命中 latestTagVer 的结果，否则等 1.8 秒取全部返回中版本号最高的一份
     const results = [];
     const winner = await new Promise((resolve) => {
       let pending = candidates.length;
@@ -187,7 +202,11 @@ async function fetchUpdateManifest(feedUrl) {
           .then((obj) => {
             const parsed = parseManifestObject(obj, releaseLatestJson);
             results.push(parsed);
-            if (!settleTimer) settleTimer = setTimeout(finish, 650);
+            if (latestTagVer && compareVersions(parsed.version, latestTagVer) >= 0) {
+              finish();
+            } else if (!settleTimer) {
+              settleTimer = setTimeout(finish, 1800);
+            }
           })
           .catch(() => {})
           .finally(() => {
@@ -497,6 +516,7 @@ class LiveUpdater {
       const res = await downloadFileWithSha256(otaInfo.desktop.url, stagingPath, null, {
         otaFileName: "ota-desktop.json",
         expectedSha256: otaInfo.desktop.sha256 || "",
+        extraPrimaryUrls: Array.isArray(otaInfo.desktop.cdnUrls) ? otaInfo.desktop.cdnUrls : [],
       });
       if (otaInfo.desktop.sha256 && res.sha256 !== otaInfo.desktop.sha256) {
         try { fs.unlinkSync(stagingPath); } catch (_) {}
