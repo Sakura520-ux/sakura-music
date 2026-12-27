@@ -28,8 +28,8 @@
     if (!CapMedia || typeof CapMedia.updateMedia !== "function" || !pendingMediaPayload) return;
     const p = pendingMediaPayload;
     pendingMediaPayload = null;
-    if (!p.title && !p.current) return;
-    const key = `${p.title}|${p.artist}|${p.artwork}|${p.current}|${p.next}|${p.playing ? 1 : 0}|${p.duration}`;
+    if (!p.title && !p.lyricLine) return;
+    const key = `${p.title}|${p.artist}|${p.artwork}|${p.lyricLine}|${p.playing ? 1 : 0}|${p.duration}|${p.forcePos ? p.position : -1}|${p.rate}`;
     if (key === lastNativeMediaKey) return;
     lastNativeMediaKey = key;
     CapMedia.updateMedia(p).catch(() => {});
@@ -39,8 +39,9 @@
     CapMedia.addListener("mediaControl", (ev) => {
       const action = ev && ev.action ? String(ev.action) : "";
       if (!action) return;
+      const value = ev && typeof ev.positionMs === "number" ? ev.positionMs : undefined;
       mediaControlListeners.forEach((cb) => {
-        try { cb(action); } catch (_) {}
+        try { cb(action, value); } catch (_) {}
       });
     });
     CapMedia.addListener("lyricOverlayState", (ev) => {
@@ -1694,9 +1695,12 @@
         artwork: String(payload.artwork || ""),
         current: String(payload.current || ""),
         next: String(payload.next || ""),
+        lyricLine: typeof payload.lyricLine === "string" ? payload.lyricLine : "",
         playing: Boolean(payload.playing),
         duration: Number(payload.duration) || 0,
         position: Number(payload.position) || 0,
+        rate: Number(payload.rate) || 1,
+        forcePos: Boolean(payload.forcePos),
       };
       if (!nativeMediaTimer) {
         nativeMediaTimer = setTimeout(flushNativeMediaUpdate, 40);

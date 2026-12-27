@@ -639,18 +639,21 @@ function renderLyrics() {
   });
 }
 
-function pushDesktopLyric(idx = state.activeLyricIdx) {
+function pushDesktopLyric(idx = state.activeLyricIdx, forcePos = false) {
   const song = state.currentSong;
   const curLine = idx >= 0 && state.lyrics[idx] ? state.lyrics[idx].text : "";
   const nextLine = idx >= 0 && state.lyrics[idx + 1] ? state.lyrics[idx + 1].text : "";
   window.api.updateDesktopLyric({
     current: curLine || (song ? song.title : "Sakura · 桌面歌词"),
     next: nextLine || (song ? song.artist || "" : ""),
+    lyricLine: curLine,
     title: song ? song.title : "",
     artist: song ? song.artist || "" : "",
     artwork: song ? song.artwork || "" : "",
     duration: Math.round(((audio && isFinite(audio.duration) && audio.duration > 0) ? audio.duration : (song?.duration || 0)) * 1000),
     position: Math.round(((audio && isFinite(audio.currentTime) && audio.currentTime > 0) ? audio.currentTime : 0) * 1000),
+    rate: (audio && isFinite(audio.playbackRate) && audio.playbackRate > 0) ? audio.playbackRate : 1,
+    forcePos: Boolean(forcePos),
     playing: !audio.paused,
   });
 }
@@ -2944,8 +2947,8 @@ function bindEvents() {
       if (res.needPermission) {
         showToast("请在系统设置中允许 Sakura「显示在其他应用上层」，返回即自动开启桌面歌词");
       } else if (res.opened) {
-        pushDesktopLyric();
-        showToast("已开启桌面悬浮歌词（可上下拖动，轻点可切歌/缩放/锁定）");
+        pushDesktopLyric(state.activeLyricIdx, true);
+        showToast("已开启顶部固定歌词（仅显示歌词，悬浮窗可随时开关）");
       } else {
         showToast("已关闭桌面悬浮歌词");
       }
@@ -2997,25 +3000,50 @@ function bindEvents() {
   window.api.onTaskbarLyricState((opened) => {
     taskbarLyricBtn.classList.toggle("active", Boolean(opened));
   });
-  window.api.onDesktopLyricControl((action) => {
+  window.api.onDesktopLyricControl((action, value) => {
     if (action === "prev") playPrev();
     else if (action === "next") playNext(false);
     else if (action === "toggle") document.getElementById("play-btn").click();
+    else if (action === "seek" && typeof value === "number" && isFinite(value)) {
+      const targetSec = Math.max(0, value / 1000);
+      if (isFinite(audio.duration) && audio.duration > 0) {
+        audio.currentTime = Math.min(targetSec, audio.duration);
+        syncLyric(audio.currentTime);
+        pushDesktopLyric(state.activeLyricIdx, true);
+      }
+    }
   });
 
   // Audio 事件（严格过滤静音解锁帧与切歌中状态，防止误显示暂停或触发重入错误）
+  audio.addEventListener("loadedmetadata", () => {
+    if (String(audio.src || "").startsWith("data:")) return;
+    pushDesktopLyric(state.activeLyricIdx, true);
+  });
+  audio.addEventListener("durationchange", () => {
+    if (String(audio.src || "").startsWith("data:")) return;
+    pushDesktopLyric(state.activeLyricIdx, true);
+  });
+  audio.addEventListener("seeked", () => {
+    if (String(audio.src || "").startsWith("data:")) return;
+    syncLyric(audio.currentTime);
+    pushDesktopLyric(state.activeLyricIdx, true);
+  });
+  audio.addEventListener("ratechange", () => {
+    if (String(audio.src || "").startsWith("data:")) return;
+    pushDesktopLyric(state.activeLyricIdx, true);
+  });
   audio.addEventListener("play", () => {
     if (String(audio.src || "").startsWith("data:")) return;
     mobileAudioUnlocked = true;
     setPlayButtonState({ playing: true, loading: false });
-    pushDesktopLyric();
+    pushDesktopLyric(state.activeLyricIdx, true);
     syncStageWaveLoop();
     if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "playing";
   });
   audio.addEventListener("pause", () => {
     if (isSwitchingTrack || String(audio.src || "").startsWith("data:")) return;
     setPlayButtonState({ playing: false, loading: false });
-    pushDesktopLyric();
+    pushDesktopLyric(state.activeLyricIdx, true);
     if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "paused";
     if (audio.currentTime > 1) saveStateDebounced({ lastTime: Math.floor(audio.currentTime) }, 1000);
   });

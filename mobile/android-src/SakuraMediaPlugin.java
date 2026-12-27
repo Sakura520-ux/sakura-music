@@ -40,6 +40,19 @@ public class SakuraMediaPlugin extends Plugin {
         inst.notifyListeners("mediaControl", ev);
     }
 
+    public static void dispatchMediaSeek(long positionMs) {
+        SakuraMediaPlugin inst = activeInstance;
+        if (inst == null) return;
+        JSObject ev = new JSObject();
+        ev.put("action", "seek");
+        ev.put("positionMs", positionMs);
+        inst.notifyListeners("mediaControl", ev);
+    }
+
+    public static void markPendingOverlay() {
+        pendingOverlayAfterPerm = true;
+    }
+
     public static void dispatchOverlayState(boolean opened, boolean locked) {
         SakuraMediaPlugin inst = activeInstance;
         if (inst == null) return;
@@ -123,7 +136,12 @@ public class SakuraMediaPlugin extends Plugin {
         if (call.hasOption("artwork")) i.putExtra("artwork", call.getString("artwork", ""));
         if (call.hasOption("current")) i.putExtra("current", call.getString("current", ""));
         if (call.hasOption("next")) i.putExtra("next", call.getString("next", ""));
+        if (call.hasOption("lyricLine")) i.putExtra("lyricLine", call.getString("lyricLine", ""));
         if (call.hasOption("playing")) i.putExtra("playing", Boolean.TRUE.equals(call.getBoolean("playing", false)));
+        if (call.hasOption("rate")) {
+            Float rt = call.getFloat("rate", 1.0f);
+            i.putExtra("rate", rt != null ? rt : 1.0f);
+        }
         if (call.hasOption("duration")) {
             Integer dur = call.getInt("duration", 0);
             i.putExtra("duration", dur != null ? dur.longValue() : 0L);

@@ -146,7 +146,34 @@ for (const d of densities) {
   }
 }
 
-// 3.5 为应用内直接下载并安装 APK 配置 FileProvider cache-path
+// 3.5 为应用内直接下载并安装 APK 配置 FileProvider cache-path，并写入通知栏媒体浮窗专用极简「歌词」矢量图标
+const drawableDir = path.join(resDir, "drawable");
+fs.mkdirSync(drawableDir, { recursive: true });
+const lyricOnSvgXml = `<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M4,4h16c1.1,0 2,0.9 2,2v12c0,1.1 -0.9,2 -2,2H4c-1.1,0 -2,-0.9 -2,-2V6c0,-1.1 0.9,-2 2,-2zM6,9v2h12V9H6zM6,13v2h8v-2H6z"/>
+</vector>
+`;
+const lyricOffSvgXml = `<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M4,4h16c1.1,0 2,0.9 2,2v12c0,1.1 -0.9,2 -2,2H4c-1.1,0 -2,-0.9 -2,-2V6c0,-1.1 0.9,-2 2,-2zM4,6v12h16V6H4zM6,9h12v2H6V9zM6,13h8v2H6v-2z"/>
+</vector>
+`;
+fs.writeFileSync(path.join(drawableDir, "ic_sakura_lyric_on.xml"), lyricOnSvgXml, "utf8");
+fs.writeFileSync(path.join(drawableDir, "ic_sakura_lyric_off.xml"), lyricOffSvgXml, "utf8");
+
 const filePathsXml = path.join(resDir, "xml", "file_paths.xml");
 if (fs.existsSync(filePathsXml)) {
   let fp = fs.readFileSync(filePathsXml, "utf8");

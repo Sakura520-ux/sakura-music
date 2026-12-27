@@ -18,7 +18,9 @@ import android.graphics.drawable.GradientDrawable;
 import android.media.MediaMetadata;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
+import android.net.Uri;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
@@ -54,14 +56,14 @@ public class SakuraMediaService extends Service {
     public static final String ACTION_LYRIC_CLOSE = "com.sakura.musicplayer.LYRIC_CLOSE";
     public static final String ACTION_LYRIC_UNLOCK = "com.sakura.musicplayer.LYRIC_UNLOCK";
     public static final String ACTION_LYRIC_TOGGLE_OR_UNLOCK = "com.sakura.musicplayer.LYRIC_TOGGLE_OR_UNLOCK";
+    private static final String CUSTOM_ACTION_TOGGLE_LYRIC = "com.sakura.musicplayer.CUSTOM_TOGGLE_LYRIC";
 
     private static final String PREFS_NAME = "sakura_lyric_overlay_prefs";
-    private static final String KEY_LYRIC_Y = "lyric_y";
+    private static final String KEY_LYRIC_Y = "lyric_top_y_v2";
     private static final String KEY_LYRIC_FONT = "lyric_font_sp";
 
-    private static volatile SakuraMediaService instance = null;
     private static volatile boolean overlayShowing = false;
-    private static volatile boolean overlayLocked = false;
+    private static volatile boolean overlayLocked = true;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService artExecutor = Executors.newSingleThreadExecutor();
@@ -71,32 +73,26 @@ public class SakuraMediaService extends Service {
     private PowerManager.WakeLock wakeLock;
     private boolean isForegroundStarted = false;
 
-    // 当前曲目与歌词状态
+    // 媒体卡片信息（歌名/歌手/封面/进度/倍速）
     private String curTitle = "Sakura 音乐";
-    private String curArtist = "高解析音乐播放器";
+    private String curArtist = "高解析音乐";
     private String curArtworkUrl = "";
     private Bitmap curArtworkBmp = null;
-    private String curLyricMain = "Sakura · 桌面歌词";
-    private String curLyricSub = "";
     private boolean curPlaying = false;
     private long curDurationMs = 0L;
     private long curPositionMs = 0L;
+    private float curPlaybackRate = 1.0f;
+
+    // 顶部固定纯歌词（仅显示同步歌词本身，绝不显示歌名/歌手）
+    private String curLyricPure = "";
 
     // 桌面悬浮歌词视图
     private WindowManager windowManager;
     private WindowManager.LayoutParams overlayLp;
     private LinearLayout overlayRoot;
     private LinearLayout overlayBar;
-    private TextView overlayPlayBtn;
     private TextView overlayMainTv;
-    private TextView overlaySubTv;
-    private float lyricFontSp = 18f;
-    private boolean controlsVisible = false;
-
-    private final Runnable hideControlsRunnable = () -> {
-        controlsVisible = false;
-        updateOverlayChrome();
-    };
+    private float lyricFontSp = 15.5f;
 
     public static boolean isOverlayShowing() {
         return overlayShowing;
@@ -109,11 +105,10 @@ public class SakuraMediaService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
-        instance = this;
         notifManager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
         windowManager = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
         SharedPreferences sp = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-        lyricFontSp = Math.max(13f, Math.min(26f, sp.getFloat(KEY_LYRIC_FONT, 18f)));
+        lyricFontSp = Math.max(12f, Math.min(24f, sp.getFloat(KEY_LYRIC_FONT, 15.5f)));
 
         createNotificationChannel();
         initMediaSession();
@@ -150,7 +145,7 @@ public class SakuraMediaService extends Service {
                     "音乐播放控制",
                     NotificationManager.IMPORTANCE_LOW
             );
-            ch.setDescription("状态栏与下拉通知栏音乐播放浮窗控制（上一首 / 暂停 / 下一首）");
+            ch.setDescription("状态栏与下拉通知栏音乐播放浮窗控制（进度条 / 上下切歌 / 暂停 / 歌词开关）");
             ch.setShowBadge(false);
             ch.setSound(null, null);
             ch.enableVibration(false);
@@ -187,6 +182,21 @@ public class SakuraMediaService extends Service {
                 }
 
                 @Override
+                public void onSeekTo(long pos) {
+                    long clamped = Math.max(0L, curDurationMs > 0 ? Math.min(pos, curDurationMs) : pos);
+                    curPositionMs = clamped;
+                    updateMediaSessionState();
+                    SakuraMediaPlugin.dispatchMediaSeek(clamped);
+                }
+
+                @Override
+                public void onCustomAction(String action, Bundle extras) {
+                    if (CUSTOM_ACTION_TOGGLE_LYRIC.equals(action)) {
+                        mainHandler.post(SakuraMediaService.this::toggleLyricFromNotification);
+                    }
+                }
+
+                @Override
                 public void onStop() {
                     if (curPlaying) SakuraMediaPlugin.dispatchMediaControl("toggle");
                 }
@@ -194,6 +204,29 @@ public class SakuraMediaService extends Service {
             mediaSession.setActive(true);
         } catch (Exception ignored) {
         }
+    }
+
+    private void toggleLyricFromNotification() {
+        if (overlayShowing) {
+            hideOverlayInternal();
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
+            SakuraMediaPlugin.markPendingOverlay();
+            try {
+                Intent permIntent = new Intent(
+                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:" + getPackageName())
+                );
+                permIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(permIntent);
+                Toast.makeText(this, "请开启悬浮窗权限，返回即自动显示顶部歌词", Toast.LENGTH_SHORT).show();
+            } catch (Exception ignored) {
+                Toast.makeText(this, "请在系统设置中允许 Sakura 显示在其他应用上层", Toast.LENGTH_SHORT).show();
+            }
+            return;
+        }
+        showOverlayInternal();
     }
 
     @Override
@@ -206,19 +239,21 @@ public class SakuraMediaService extends Service {
             String t = intent.getStringExtra("title");
             String a = intent.getStringExtra("artist");
             String art = intent.getStringExtra("artwork");
-            String lm = intent.getStringExtra("current");
-            String ls = intent.getStringExtra("next");
             boolean playing = intent.getBooleanExtra("playing", curPlaying);
             long dur = intent.getLongExtra("duration", curDurationMs);
             long pos = intent.getLongExtra("position", curPositionMs);
+            float rate = intent.getFloatExtra("rate", curPlaybackRate);
 
             if (t != null && !t.isEmpty()) curTitle = t;
             if (a != null) curArtist = a;
-            if (lm != null && !lm.isEmpty()) curLyricMain = lm;
-            if (ls != null) curLyricSub = ls;
+            if (intent.hasExtra("lyricLine")) {
+                String lp = intent.getStringExtra("lyricLine");
+                curLyricPure = lp != null ? lp.trim() : "";
+            }
             curPlaying = playing;
             if (dur > 0) curDurationMs = dur;
             if (pos >= 0) curPositionMs = pos;
+            if (rate > 0.25f && rate <= 4.0f) curPlaybackRate = rate;
 
             syncWakeLock(curPlaying);
             updateMediaSessionState();
@@ -245,19 +280,7 @@ public class SakuraMediaService extends Service {
         } else if (ACTION_LYRIC_UNLOCK.equals(action)) {
             mainHandler.post(() -> setOverlayLockedInternal(false, true));
         } else if (ACTION_LYRIC_TOGGLE_OR_UNLOCK.equals(action)) {
-            mainHandler.post(() -> {
-                if (overlayShowing && overlayLocked) {
-                    setOverlayLockedInternal(false, true);
-                } else if (overlayShowing) {
-                    hideOverlayInternal();
-                } else {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
-                        Toast.makeText(this, "请先在 Sakura 播放页开启桌面歌词并授予悬浮窗权限", Toast.LENGTH_SHORT).show();
-                    } else {
-                        showOverlayInternal();
-                    }
-                }
-            });
+            mainHandler.post(this::toggleLyricFromNotification);
         }
         return START_STICKY;
     }
@@ -292,6 +315,12 @@ public class SakuraMediaService extends Service {
         });
     }
 
+    private int getLyricActionIconRes(boolean isOn) {
+        String name = isOn ? "ic_sakura_lyric_on" : "ic_sakura_lyric_off";
+        int res = getResources().getIdentifier(name, "drawable", getPackageName());
+        return res != 0 ? res : android.R.drawable.ic_menu_info_details;
+    }
+
     private void updateMediaSessionState() {
         if (mediaSession == null) return;
         try {
@@ -311,11 +340,21 @@ public class SakuraMediaService extends Service {
                     | PlaybackState.ACTION_PLAY_PAUSE
                     | PlaybackState.ACTION_SKIP_TO_PREVIOUS
                     | PlaybackState.ACTION_SKIP_TO_NEXT
+                    | PlaybackState.ACTION_SEEK_TO
                     | PlaybackState.ACTION_STOP;
             int st = curPlaying ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED;
+            float speed = curPlaying ? curPlaybackRate : 0f;
+
+            PlaybackState.CustomAction lyricToggleCustom = new PlaybackState.CustomAction.Builder(
+                    CUSTOM_ACTION_TOGGLE_LYRIC,
+                    overlayShowing ? "关闭歌词" : "打开歌词",
+                    getLyricActionIconRes(overlayShowing)
+            ).build();
+
             PlaybackState pb = new PlaybackState.Builder()
                     .setActions(actions)
-                    .setState(st, curPositionMs, curPlaying ? 1.0f : 0f)
+                    .setState(st, curPositionMs, speed)
+                    .addCustomAction(lyricToggleCustom)
                     .build();
             mediaSession.setPlaybackState(pb);
         } catch (Exception ignored) {
@@ -368,7 +407,7 @@ public class SakuraMediaService extends Service {
         b.setSmallIcon(getSmallIconRes())
                 .setContentTitle(curTitle)
                 .setContentText(curArtist.isEmpty() ? "Sakura 音乐" : curArtist)
-                .setSubText(overlayShowing ? "桌面歌词已开启" : "Sakura")
+                .setSubText(overlayShowing ? "顶部歌词已开" : "Sakura")
                 .setContentIntent(contentPi)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setOngoing(curPlaying)
@@ -390,10 +429,9 @@ public class SakuraMediaService extends Service {
         Notification.Action nextAct = new Notification.Action.Builder(
                 android.R.drawable.ic_media_next, "下一曲", makeServicePending(ACTION_NEXT, 103)
         ).build();
-        String lyricLabel = (overlayShowing && overlayLocked) ? "解锁词" : (overlayShowing ? "关词" : "桌面词");
         Notification.Action lyricAct = new Notification.Action.Builder(
-                android.R.drawable.ic_menu_info_details,
-                lyricLabel,
+                getLyricActionIconRes(overlayShowing),
+                overlayShowing ? "关闭歌词" : "打开歌词",
                 makeServicePending(ACTION_LYRIC_TOGGLE_OR_UNLOCK, 104)
         ).build();
 
@@ -424,7 +462,6 @@ public class SakuraMediaService extends Service {
                     isForegroundStarted = true;
                     return;
                 } catch (Exception ignored) {
-                    // Android 12+ 极少数后台受限场景兜底降级普通通知，绝不崩溃
                 }
             }
             if (notifManager != null) {
@@ -434,35 +471,45 @@ public class SakuraMediaService extends Service {
         }
     }
 
-    // ==================== 系统级桌面悬浮歌词（透明无黑框 / 可拖动 / 轻点控歌 / 锁穿透） ====================
+    // ==================== 顶部固定单行纯歌词（仅歌词本身，无歌名，默认固定触摸穿透） ====================
     private int dp(float v) {
         return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()));
+    }
+
+    private int getDefaultTopY() {
+        int statusBarH = dp(32);
+        try {
+            int resId = getResources().getIdentifier("status_bar_height", "dimen", "android");
+            if (resId > 0) statusBarH = getResources().getDimensionPixelSize(resId);
+        } catch (Exception ignored) {
+        }
+        return statusBarH + dp(4);
     }
 
     private TextView makeBarBtn(String label, View.OnClickListener onClick) {
         TextView tv = new TextView(this);
         tv.setText(label);
         tv.setTextColor(Color.WHITE);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         tv.setTypeface(Typeface.DEFAULT_BOLD);
         tv.setGravity(Gravity.CENTER);
-        tv.setPadding(dp(9), dp(4), dp(9), dp(4));
-        tv.setOnClickListener(v -> {
-            scheduleAutoHideControls();
-            onClick.onClick(v);
-        });
+        tv.setPadding(dp(10), dp(4), dp(10), dp(4));
+        tv.setOnClickListener(onClick);
         return tv;
     }
 
     private void showOverlayInternal() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
             overlayShowing = false;
-            SakuraMediaPlugin.dispatchOverlayState(false, false);
+            updateMediaSessionState();
+            postOrUpdateNotification();
+            SakuraMediaPlugin.dispatchOverlayState(false, true);
             return;
         }
         if (overlayRoot != null) {
             overlayShowing = true;
             refreshOverlayText();
+            updateMediaSessionState();
             postOrUpdateNotification();
             SakuraMediaPlugin.dispatchOverlayState(true, overlayLocked);
             return;
@@ -471,35 +518,40 @@ public class SakuraMediaService extends Service {
         try {
             DisplayMetrics dm = getResources().getDisplayMetrics();
             SharedPreferences sp = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-            int savedY = sp.getInt(KEY_LYRIC_Y, Math.round(dm.heightPixels * 0.14f));
+            int defaultTop = getDefaultTopY();
+            int savedY = sp.getInt(KEY_LYRIC_Y, defaultTop);
 
             int type = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                     ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
                     : WindowManager.LayoutParams.TYPE_PHONE;
 
+            // 默认固定在屏幕上方并直接开启触摸穿透（FLAG_NOT_TOUCHABLE），绝不挡操作
+            overlayLocked = true;
             overlayLp = new WindowManager.LayoutParams(
                     WindowManager.LayoutParams.MATCH_PARENT,
                     WindowManager.LayoutParams.WRAP_CONTENT,
                     type,
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                            | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                             | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
                             | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
                     PixelFormat.TRANSLUCENT
             );
             overlayLp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
             overlayLp.x = 0;
-            overlayLp.y = Math.max(dp(24), Math.min(dm.heightPixels - dp(96), savedY));
+            overlayLp.y = Math.max(dp(16), Math.min(dm.heightPixels - dp(64), savedY));
 
             overlayRoot = new LinearLayout(this);
             overlayRoot.setOrientation(LinearLayout.VERTICAL);
             overlayRoot.setGravity(Gravity.CENTER_HORIZONTAL);
-            overlayRoot.setPadding(dp(16), dp(6), dp(16), dp(8));
+            overlayRoot.setPadding(dp(18), dp(2), dp(18), dp(2));
+            overlayRoot.setBackgroundColor(Color.TRANSPARENT);
 
-            // 顶部极简控制胶囊（平时隐藏，轻点歌词时浮现：上一曲 / 播放暂停 / 下一曲 / A- / A+ / 锁 / 关）
+            // 仅在设置中手动点「解锁位置」时才显示极简微调条，平时永久隐藏
             overlayBar = new LinearLayout(this);
             overlayBar.setOrientation(LinearLayout.HORIZONTAL);
             overlayBar.setGravity(Gravity.CENTER);
-            overlayBar.setPadding(dp(6), dp(3), dp(6), dp(3));
+            overlayBar.setPadding(dp(6), dp(2), dp(6), dp(2));
             GradientDrawable barBg = new GradientDrawable();
             barBg.setColor(0xCC121216);
             barBg.setCornerRadius(dp(99));
@@ -507,54 +559,34 @@ public class SakuraMediaService extends Service {
             overlayBar.setBackground(barBg);
             overlayBar.setVisibility(View.GONE);
 
-            overlayBar.addView(makeBarBtn("⏮", v -> SakuraMediaPlugin.dispatchMediaControl("prev")));
-            overlayPlayBtn = makeBarBtn(curPlaying ? "⏸" : "▶", v -> SakuraMediaPlugin.dispatchMediaControl("toggle"));
-            overlayBar.addView(overlayPlayBtn);
-            overlayBar.addView(makeBarBtn("⏭", v -> SakuraMediaPlugin.dispatchMediaControl("next")));
-            overlayBar.addView(makeBarBtn("A-", v -> adjustFontSize(-1.5f)));
-            overlayBar.addView(makeBarBtn("A+", v -> adjustFontSize(1.5f)));
-            overlayBar.addView(makeBarBtn("锁", v -> setOverlayLockedInternal(true, true)));
-            overlayBar.addView(makeBarBtn("✕", v -> hideOverlayInternal()));
+            overlayBar.addView(makeBarBtn("A-", v -> adjustFontSize(-1f)));
+            overlayBar.addView(makeBarBtn("A+", v -> adjustFontSize(1f)));
+            overlayBar.addView(makeBarBtn("置顶复位", v -> resetToTop()));
+            overlayBar.addView(makeBarBtn("固定", v -> setOverlayLockedInternal(true, true)));
+            overlayBar.addView(makeBarBtn("关闭", v -> hideOverlayInternal()));
 
             LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
             );
-            barLp.bottomMargin = dp(6);
+            barLp.bottomMargin = dp(4);
             overlayRoot.addView(overlayBar, barLp);
 
-            // 主歌词：纯白粗体 + 细腻阴影（默认完全透明背景，绝无廉价黑框）
+            // 纯单行歌词：纯白高对比粗体 + 细腻阴影，彻底无歌名无黑框
             overlayMainTv = new TextView(this);
             overlayMainTv.setTextColor(Color.WHITE);
             overlayMainTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, lyricFontSp);
             overlayMainTv.setTypeface(Typeface.DEFAULT_BOLD);
             overlayMainTv.setGravity(Gravity.CENTER);
-            overlayMainTv.setMaxLines(2);
+            overlayMainTv.setSingleLine(true);
             overlayMainTv.setEllipsize(TextUtils.TruncateAt.END);
-            overlayMainTv.setShadowLayer(5.5f, 0f, 1.8f, 0xF0000000);
+            overlayMainTv.setShadowLayer(5.0f, 0f, 1.5f, 0xF0000000);
             overlayRoot.addView(overlayMainTv);
 
-            // 副歌词（下一句）
-            overlaySubTv = new TextView(this);
-            overlaySubTv.setTextColor(0xD9F4F4F5);
-            overlaySubTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, Math.max(11f, lyricFontSp - 5f));
-            overlaySubTv.setGravity(Gravity.CENTER);
-            overlaySubTv.setMaxLines(1);
-            overlaySubTv.setEllipsize(TextUtils.TruncateAt.END);
-            overlaySubTv.setShadowLayer(4.0f, 0f, 1.2f, 0xE6000000);
-            LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-            );
-            subLp.topMargin = dp(2);
-            overlayRoot.addView(overlaySubTv, subLp);
-
-            // 触摸逻辑：上下拖拽移动位置 + 轻点呼出/收起极简迷你控制栏
+            // 解锁微调态支持上下拖动
             overlayRoot.setOnTouchListener(new View.OnTouchListener() {
                 private float downRawY;
                 private int startY;
-                private boolean moved;
-                private final int touchSlop = dp(6);
 
                 @Override
                 public boolean onTouch(View v, MotionEvent event) {
@@ -563,14 +595,11 @@ public class SakuraMediaService extends Service {
                         case MotionEvent.ACTION_DOWN:
                             downRawY = event.getRawY();
                             startY = overlayLp.y;
-                            moved = false;
                             return true;
                         case MotionEvent.ACTION_MOVE:
-                            float dy = event.getRawY() - downRawY;
-                            if (Math.abs(dy) > touchSlop) moved = true;
-                            if (moved && windowManager != null && overlayRoot != null) {
-                                int maxH = getResources().getDisplayMetrics().heightPixels - dp(72);
-                                overlayLp.y = Math.max(dp(18), Math.min(maxH, Math.round(startY + dy)));
+                            if (windowManager != null && overlayRoot != null) {
+                                int maxH = getResources().getDisplayMetrics().heightPixels - dp(56);
+                                overlayLp.y = Math.max(dp(16), Math.min(maxH, Math.round(startY + (event.getRawY() - downRawY))));
                                 try {
                                     windowManager.updateViewLayout(overlayRoot, overlayLp);
                                 } catch (Exception ignored) {
@@ -579,15 +608,8 @@ public class SakuraMediaService extends Service {
                             return true;
                         case MotionEvent.ACTION_UP:
                         case MotionEvent.ACTION_CANCEL:
-                            if (moved) {
-                                getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-                                        .edit().putInt(KEY_LYRIC_Y, overlayLp.y).apply();
-                            } else {
-                                controlsVisible = !controlsVisible;
-                                updateOverlayChrome();
-                                if (controlsVisible) scheduleAutoHideControls();
-                                else mainHandler.removeCallbacks(hideControlsRunnable);
-                            }
+                            getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                                    .edit().putInt(KEY_LYRIC_Y, overlayLp.y).apply();
                             return true;
                     }
                     return false;
@@ -596,43 +618,33 @@ public class SakuraMediaService extends Service {
 
             windowManager.addView(overlayRoot, overlayLp);
             overlayShowing = true;
-            overlayLocked = false;
-            controlsVisible = true;
             refreshOverlayText();
-            updateOverlayChrome();
-            scheduleAutoHideControls();
+            updateMediaSessionState();
             postOrUpdateNotification();
-            SakuraMediaPlugin.dispatchOverlayState(true, false);
+            SakuraMediaPlugin.dispatchOverlayState(true, true);
         } catch (Exception e) {
             overlayRoot = null;
             overlayShowing = false;
-            SakuraMediaPlugin.dispatchOverlayState(false, false);
+            updateMediaSessionState();
+            postOrUpdateNotification();
+            SakuraMediaPlugin.dispatchOverlayState(false, true);
+        }
+    }
+
+    private void resetToTop() {
+        if (overlayRoot == null || overlayLp == null || windowManager == null) return;
+        overlayLp.y = getDefaultTopY();
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit().putInt(KEY_LYRIC_Y, overlayLp.y).apply();
+        try {
+            windowManager.updateViewLayout(overlayRoot, overlayLp);
+        } catch (Exception ignored) {
         }
     }
 
     private void adjustFontSize(float delta) {
-        lyricFontSp = Math.max(13f, Math.min(26f, lyricFontSp + delta));
+        lyricFontSp = Math.max(12f, Math.min(24f, lyricFontSp + delta));
         getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit().putFloat(KEY_LYRIC_FONT, lyricFontSp).apply();
         if (overlayMainTv != null) overlayMainTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, lyricFontSp);
-        if (overlaySubTv != null) overlaySubTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, Math.max(11f, lyricFontSp - 5f));
-    }
-
-    private void scheduleAutoHideControls() {
-        mainHandler.removeCallbacks(hideControlsRunnable);
-        mainHandler.postDelayed(hideControlsRunnable, 4000);
-    }
-
-    private void updateOverlayChrome() {
-        if (overlayRoot == null || overlayBar == null) return;
-        overlayBar.setVisibility(controlsVisible && !overlayLocked ? View.VISIBLE : View.GONE);
-        if (controlsVisible && !overlayLocked) {
-            GradientDrawable bg = new GradientDrawable();
-            bg.setColor(0x4509090B);
-            bg.setCornerRadius(dp(14));
-            overlayRoot.setBackground(bg);
-        } else {
-            overlayRoot.setBackgroundColor(Color.TRANSPARENT);
-        }
     }
 
     private void setOverlayLockedInternal(boolean locked, boolean showToast) {
@@ -640,32 +652,33 @@ public class SakuraMediaService extends Service {
         if (overlayRoot != null && overlayLp != null && windowManager != null) {
             if (locked) {
                 overlayLp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
-                controlsVisible = false;
-                mainHandler.removeCallbacks(hideControlsRunnable);
+                if (overlayBar != null) overlayBar.setVisibility(View.GONE);
+                overlayRoot.setBackgroundColor(Color.TRANSPARENT);
             } else {
                 overlayLp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
-                controlsVisible = true;
-                scheduleAutoHideControls();
+                if (overlayBar != null) overlayBar.setVisibility(View.VISIBLE);
+                GradientDrawable bg = new GradientDrawable();
+                bg.setColor(0x4509090B);
+                bg.setCornerRadius(dp(12));
+                overlayRoot.setBackground(bg);
             }
-            updateOverlayChrome();
+            refreshOverlayText();
             try {
                 windowManager.updateViewLayout(overlayRoot, overlayLp);
             } catch (Exception ignored) {
             }
         }
-        postOrUpdateNotification();
         SakuraMediaPlugin.dispatchOverlayState(overlayShowing, overlayLocked);
         if (showToast) {
             Toast.makeText(
                     this,
-                    locked ? "桌面歌词已锁定穿透（可在下拉通知栏或设置中解锁）" : "桌面歌词已解锁，可上下拖动位置",
+                    locked ? "顶部歌词已固定" : "已解锁位置，上下拖动后点「固定」即可",
                     Toast.LENGTH_SHORT
             ).show();
         }
     }
 
     private void hideOverlayInternal() {
-        mainHandler.removeCallbacks(hideControlsRunnable);
         if (overlayRoot != null && windowManager != null) {
             try {
                 windowManager.removeViewImmediate(overlayRoot);
@@ -674,31 +687,30 @@ public class SakuraMediaService extends Service {
         }
         overlayRoot = null;
         overlayBar = null;
-        overlayPlayBtn = null;
         overlayMainTv = null;
-        overlaySubTv = null;
         overlayLp = null;
         overlayShowing = false;
-        overlayLocked = false;
-        controlsVisible = false;
+        overlayLocked = true;
+        updateMediaSessionState();
         postOrUpdateNotification();
-        SakuraMediaPlugin.dispatchOverlayState(false, false);
+        SakuraMediaPlugin.dispatchOverlayState(false, true);
     }
 
     private void refreshOverlayText() {
-        if (overlayMainTv != null) {
-            overlayMainTv.setText(curLyricMain);
-        }
-        if (overlaySubTv != null) {
-            if (curLyricSub == null || curLyricSub.trim().isEmpty()) {
-                overlaySubTv.setVisibility(View.GONE);
+        if (overlayMainTv == null) return;
+        String text = curLyricPure != null ? curLyricPure.trim() : "";
+        if (text.isEmpty()) {
+            // 无歌词句时不显示歌名/歌手（解锁微调位置时仅展示提示字样便于对齐）
+            if (!overlayLocked) {
+                overlayMainTv.setText("拖动调整顶部歌词位置");
+                overlayMainTv.setVisibility(View.VISIBLE);
             } else {
-                overlaySubTv.setText(curLyricSub);
-                overlaySubTv.setVisibility(View.VISIBLE);
+                overlayMainTv.setText("");
+                overlayMainTv.setVisibility(View.INVISIBLE);
             }
-        }
-        if (overlayPlayBtn != null) {
-            overlayPlayBtn.setText(curPlaying ? "⏸" : "▶");
+        } else {
+            overlayMainTv.setText(text);
+            overlayMainTv.setVisibility(View.VISIBLE);
         }
     }
 
@@ -736,7 +748,6 @@ public class SakuraMediaService extends Service {
             artExecutor.shutdownNow();
         } catch (Exception ignored) {
         }
-        instance = null;
         super.onDestroy();
     }
 
