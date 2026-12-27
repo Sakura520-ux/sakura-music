@@ -648,6 +648,9 @@ function pushDesktopLyric(idx = state.activeLyricIdx) {
     next: nextLine || (song ? song.artist || "" : ""),
     title: song ? song.title : "",
     artist: song ? song.artist || "" : "",
+    artwork: song ? song.artwork || "" : "",
+    duration: Math.round(((audio && isFinite(audio.duration) && audio.duration > 0) ? audio.duration : (song?.duration || 0)) * 1000),
+    position: Math.round(((audio && isFinite(audio.currentTime) && audio.currentTime > 0) ? audio.currentTime : 0) * 1000),
     playing: !audio.paused,
   });
 }
@@ -2918,13 +2921,58 @@ function bindEvents() {
     });
   }
 
-  // 底栏「词」与「任务栏歌词」按钮：左键开关，右键一键解除锁定
+  // 底栏「词」与「任务栏歌词」按钮：左键开关，右键一键解除锁定（手机端同步联动全屏播放页与设置页）
   const desktopLyricBtn = document.getElementById("desktop-lyric-btn");
+  const mbLyricBtn = document.getElementById("mb-lyric-btn");
+  const setMbLyricToggle = document.getElementById("set-mb-lyric-toggle");
+  const setMbLyricUnlockBtn = document.getElementById("set-mb-lyric-unlock-btn");
+  const setMbNotifBtn = document.getElementById("set-mb-notif-btn");
+
+  const syncDesktopLyricUi = (opened) => {
+    const on = Boolean(opened);
+    desktopLyricBtn?.classList.toggle("active", on);
+    mbLyricBtn?.classList.toggle("active", on);
+    if (setMbLyricToggle) {
+      setMbLyricToggle.textContent = on ? "关闭歌词" : "开启歌词";
+      setMbLyricToggle.classList.toggle("solid-btn", on);
+    }
+  };
+  const handleToggleDesktopLyric = async () => {
+    const res = await window.api.toggleDesktopLyric();
+    if (res && typeof res === "object") {
+      syncDesktopLyricUi(res.opened);
+      if (res.needPermission) {
+        showToast("请在系统设置中允许 Sakura「显示在其他应用上层」，返回即自动开启桌面歌词");
+      } else if (res.opened) {
+        pushDesktopLyric();
+        showToast("已开启桌面悬浮歌词（可上下拖动，轻点可切歌/缩放/锁定）");
+      } else {
+        showToast("已关闭桌面悬浮歌词");
+      }
+      return;
+    }
+    syncDesktopLyricUi(res);
+    if (res) pushDesktopLyric();
+  };
+
   desktopLyricBtn.title = "桌面悬浮歌词（左键开关 · 右键解锁位置）";
-  desktopLyricBtn.addEventListener("click", async () => {
-    const opened = await window.api.toggleDesktopLyric();
-    desktopLyricBtn.classList.toggle("active", opened);
-    if (opened) pushDesktopLyric();
+  desktopLyricBtn.addEventListener("click", handleToggleDesktopLyric);
+  mbLyricBtn?.addEventListener("click", handleToggleDesktopLyric);
+  setMbLyricToggle?.addEventListener("click", handleToggleDesktopLyric);
+  setMbLyricUnlockBtn?.addEventListener("click", () => {
+    window.api.unlockDesktopLyric();
+    showToast("已解锁桌面悬浮歌词，可上下拖动位置");
+  });
+  setMbNotifBtn?.addEventListener("click", async () => {
+    if (typeof window.api.requestMobileMediaPermissions === "function") {
+      const r = await window.api.requestMobileMediaPermissions();
+      if (r?.granted) {
+        pushDesktopLyric();
+        showToast("通知栏播放浮窗权限已开启，播放歌曲即可在下拉任务栏控制");
+      } else {
+        showToast("未授予通知权限，请在系统设置中允许 Sakura 发送通知");
+      }
+    }
   });
   desktopLyricBtn.addEventListener("contextmenu", (e) => {
     e.preventDefault();
@@ -2932,7 +2980,7 @@ function bindEvents() {
     showToast("已解除桌面歌词固定状态");
   });
   window.api.onDesktopLyricState((opened) => {
-    desktopLyricBtn.classList.toggle("active", Boolean(opened));
+    syncDesktopLyricUi(opened);
   });
   const taskbarLyricBtn = document.getElementById("taskbar-lyric-btn");
   taskbarLyricBtn.title = "任务栏歌词（左键开关 · 右键解锁位置）";

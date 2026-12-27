@@ -252,6 +252,12 @@ html.is-mobile #choose-dl-dir-btn,
 html.is-mobile #open-dl-dir-btn {
   display: none !important;
 }
+.mobile-only-row {
+  display: none !important;
+}
+html.is-mobile .mobile-only-row {
+  display: flex !important;
+}
 html.is-mobile .settings-row {
   flex-direction: column;
   align-items: flex-start;
@@ -567,6 +573,16 @@ html.is-mobile .mb-stage-icon-btn:active {
 html.is-mobile .mb-stage-icon-btn.liked svg {
   fill: #ef4444;
   stroke: #ef4444;
+}
+html.is-mobile .mb-lyric-btn {
+  font-size: 14px;
+  font-weight: 700;
+  border: 1px solid transparent;
+}
+html.is-mobile .mb-lyric-btn.active {
+  background: var(--solid-bg);
+  color: var(--solid-text);
+  opacity: 1;
 }
 html.is-mobile .mb-stage-style-pill {
   height: 28px;

@@ -38,6 +38,10 @@ const extraPerms = [
   "android.permission.WAKE_LOCK",
   "android.permission.RECORD_AUDIO",
   "android.permission.REQUEST_INSTALL_PACKAGES",
+  "android.permission.SYSTEM_ALERT_WINDOW",
+  "android.permission.FOREGROUND_SERVICE",
+  "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+  "android.permission.POST_NOTIFICATIONS",
 ];
 for (const perm of extraPerms) {
   if (!manifest.includes(perm)) {
@@ -46,6 +50,12 @@ for (const perm of extraPerms) {
       `<uses-permission android:name="${perm}" />\n    <application`
     );
   }
+}
+if (!manifest.includes("com.sakura.musicplayer.SakuraMediaService")) {
+  manifest = manifest.replace(
+    "</application>",
+    `        <service\n            android:name="com.sakura.musicplayer.SakuraMediaService"\n            android:enabled="true"\n            android:exported="false"\n            android:foregroundServiceType="mediaPlayback" />\n    </application>`
+  );
 }
 fs.writeFileSync(manifestPath, manifest, "utf8");
 
@@ -726,6 +736,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(SakuraOTAPlugin.class);
+        registerPlugin(SakuraMediaPlugin.class);
         super.onCreate(savedInstanceState);
         // 锁定纯竖屏（禁止自动横屏），并保留系统原生自动分辨率/DPI适配（严禁改 preferredDisplayModeId 防止 2K/1.5K 机型 4/3 画面裁切）
         try {
@@ -773,10 +784,27 @@ public class MainActivity extends BridgeActivity {
         } catch (Exception ignored) {
         }
     }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        try {
+            SakuraMediaPlugin.onHostResume(this);
+        } catch (Exception ignored) {
+        }
+    }
 }
 `;
 
 fs.writeFileSync(path.join(javaPkgDir, "SakuraOTAPlugin.java"), otaPluginJava, "utf8");
 fs.writeFileSync(path.join(javaPkgDir, "MainActivity.java"), mainActivityJava, "utf8");
+for (const extraJava of ["SakuraMediaService.java", "SakuraMediaPlugin.java"]) {
+  const srcJava = path.join(mobileDir, "android-src", extraJava);
+  if (!fs.existsSync(srcJava)) {
+    console.error(`缺少原生服务源码: ${srcJava}`);
+    process.exit(1);
+  }
+  fs.copyFileSync(srcJava, path.join(javaPkgDir, extraJava));
+}
 
-console.log(`Android 工程自动配置完成：version=${rootPkg.version}, usesCleartextTraffic=true, allowBackup=false, SakuraOTA 原生热更已注入`);
+console.log(`Android 工程自动配置完成：version=${rootPkg.version}, usesCleartextTraffic=true, allowBackup=false, SakuraOTA + SakuraMedia(桌面歌词/通知栏播控) 已注入`);

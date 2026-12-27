@@ -15,6 +15,41 @@
   const CapFs = Cap && Cap.Plugins ? Cap.Plugins.Filesystem : null;
   const CapStatusBar = Cap && Cap.Plugins ? Cap.Plugins.StatusBar : null;
   const CapOta = Cap && Cap.Plugins ? Cap.Plugins.SakuraOTA : null;
+  const CapMedia = Cap && Cap.Plugins ? Cap.Plugins.SakuraMedia : null;
+
+  const mediaControlListeners = [];
+  const overlayStateListeners = [];
+  let lastNativeMediaKey = "";
+  let nativeMediaTimer = null;
+  let pendingMediaPayload = null;
+
+  function flushNativeMediaUpdate() {
+    nativeMediaTimer = null;
+    if (!CapMedia || typeof CapMedia.updateMedia !== "function" || !pendingMediaPayload) return;
+    const p = pendingMediaPayload;
+    pendingMediaPayload = null;
+    if (!p.title && !p.current) return;
+    const key = `${p.title}|${p.artist}|${p.artwork}|${p.current}|${p.next}|${p.playing ? 1 : 0}|${p.duration}`;
+    if (key === lastNativeMediaKey) return;
+    lastNativeMediaKey = key;
+    CapMedia.updateMedia(p).catch(() => {});
+  }
+
+  if (CapMedia && typeof CapMedia.addListener === "function") {
+    CapMedia.addListener("mediaControl", (ev) => {
+      const action = ev && ev.action ? String(ev.action) : "";
+      if (!action) return;
+      mediaControlListeners.forEach((cb) => {
+        try { cb(action); } catch (_) {}
+      });
+    });
+    CapMedia.addListener("lyricOverlayState", (ev) => {
+      const opened = Boolean(ev && ev.opened);
+      overlayStateListeners.forEach((cb) => {
+        try { cb(opened); } catch (_) {}
+      });
+    });
+  }
 
   let activeNativeVer = META.version || "1.0.0";
   let activeWebVer = META.version || "1.0.0";
@@ -1577,14 +1612,57 @@
     },
     adminStatus: async () => _isMobileAdminActive(),
 
-    toggleDesktopLyric: async () => false,
+    toggleDesktopLyric: async () => {
+      if (CapMedia && typeof CapMedia.toggleDesktopLyric === "function") {
+        try {
+          const r = await CapMedia.toggleDesktopLyric();
+          return { opened: Boolean(r?.opened), needPermission: Boolean(r?.needPermission) };
+        } catch (_) {
+          return { opened: false, needPermission: false };
+        }
+      }
+      return false;
+    },
     toggleTaskbarLyric: async () => false,
-    unlockDesktopLyric: () => {},
+    unlockDesktopLyric: () => {
+      if (CapMedia && typeof CapMedia.unlockDesktopLyric === "function") {
+        CapMedia.unlockDesktopLyric().catch(() => {});
+      }
+    },
     unlockTaskbarLyric: () => {},
-    updateDesktopLyric: () => {},
-    onDesktopLyricState: () => {},
+    updateDesktopLyric: (payload) => {
+      if (!CapMedia || typeof CapMedia.updateMedia !== "function" || !payload) return;
+      pendingMediaPayload = {
+        title: String(payload.title || ""),
+        artist: String(payload.artist || ""),
+        artwork: String(payload.artwork || ""),
+        current: String(payload.current || ""),
+        next: String(payload.next || ""),
+        playing: Boolean(payload.playing),
+        duration: Number(payload.duration) || 0,
+        position: Number(payload.position) || 0,
+      };
+      if (!nativeMediaTimer) {
+        nativeMediaTimer = setTimeout(flushNativeMediaUpdate, 40);
+      }
+    },
+    onDesktopLyricState: (cb) => {
+      if (typeof cb === "function") overlayStateListeners.push(cb);
+    },
     onTaskbarLyricState: () => {},
-    onDesktopLyricControl: () => {},
+    onDesktopLyricControl: (cb) => {
+      if (typeof cb === "function") mediaControlListeners.push(cb);
+    },
+    requestMobileMediaPermissions: async () => {
+      if (CapMedia && typeof CapMedia.requestNotificationPermission === "function") {
+        try {
+          return await CapMedia.requestNotificationPermission();
+        } catch (_) {
+          return { granted: false };
+        }
+      }
+      return { granted: false };
+    },
 
     listPlugins: async () => [],
     getManagedStatus: async () => {

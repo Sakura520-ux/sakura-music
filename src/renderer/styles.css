@@ -60,6 +60,7 @@ html, body {
 }
 
 .hidden { display: none !important; }
+.mobile-only-row { display: none !important; }
 
 /* 主应用三段式网格 */
 .app {

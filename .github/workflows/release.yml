@@ -260,13 +260,13 @@ jobs:
               androidSha256: sha(apkName),
               ota: {
                 webVersion: ver,
-                minNativeVersion: "1.0.15",
+                minNativeVersion: "1.0.16",
                 cdnRef: otaRef,
                 desktop: fs.existsSync(`${dir}/${otaDesk}`)
                   ? { url: `${base}/${otaDesk}`, cdnUrls: desktopOtaCdnUrls, minNativeVersion: "1.0.11", sha256: sha(otaDesk), size: sz(otaDesk) }
                   : null,
                 mobile: fs.existsSync(`${dir}/${otaMob}`)
-                  ? { url: `${base}/${otaMob}`, cdnUrls: mobileOtaCdnUrls, minNativeVersion: "1.0.15", sha256: sha(otaMob), size: sz(otaMob) }
+                  ? { url: `${base}/${otaMob}`, cdnUrls: mobileOtaCdnUrls, minNativeVersion: "1.0.16", sha256: sha(otaMob), size: sz(otaMob) }
                   : null
               },
               force: true,
