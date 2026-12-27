@@ -1,0 +1,56 @@
+{
+  "version": "1.0.16",
+  "pubDate": "2026-12-27T14:38:08.515Z",
+  "file": "Sakura-Setup-1.0.16.exe",
+  "downloadUrl": "https://github.com/Sakura520-ux/sakura-music/releases/download/v1.0.16/Sakura-Setup-1.0.16.exe",
+  "cnDownloadUrl": "",
+  "size": 83319479,
+  "sha256": "083d0270f612efaac7343cef6cb63228a70332af6aa2c947949cd7a15f8b3138",
+  "androidFile": "Sakura-1.0.16.apk",
+  "androidDownloadUrl": "https://github.com/Sakura520-ux/sakura-music/releases/download/v1.0.16/Sakura-1.0.16.apk",
+  "cnAndroidDownloadUrl": "",
+  "androidCdnUrls": [
+    "https://jsdelivr.b-cdn.net/gh/Sakura520-ux/sakura-music@ota-v1.0.16/Sakura-latest.apk",
+    "https://testingcf.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.16/Sakura-latest.apk",
+    "https://gcore.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.16/Sakura-latest.apk",
+    "https://cdn.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.16/Sakura-latest.apk",
+    "https://fastly.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.16/Sakura-latest.apk"
+  ],
+  "androidSize": 3482961,
+  "androidSha256": "845706af5d1104152b03942c4550772af5bc969fafcc86f16d011331f1a67d2a",
+  "ota": {
+    "webVersion": "1.0.16",
+    "minNativeVersion": "1.0.16",
+    "cdnRef": "ota-v1.0.16",
+    "desktop": {
+      "url": "https://github.com/Sakura520-ux/sakura-music/releases/download/v1.0.16/ota-desktop.json",
+      "cdnUrls": [
+        "https://jsdelivr.b-cdn.net/gh/Sakura520-ux/sakura-music@ota-v1.0.16/ota-desktop.json",
+        "https://testingcf.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.16/ota-desktop.json",
+        "https://gcore.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.16/ota-desktop.json",
+        "https://cdn.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.16/ota-desktop.json",
+        "https://fastly.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.16/ota-desktop.json"
+      ],
+      "minNativeVersion": "1.0.11",
+      "sha256": "3840523ee1a772c972e86c659c8a8be32d3af4d0e06e423986091c812fd11a79",
+      "size": 416151
+    },
+    "mobile": {
+      "url": "https://github.com/Sakura520-ux/sakura-music/releases/download/v1.0.16/ota-mobile.json",
+      "cdnUrls": [
+        "https://jsdelivr.b-cdn.net/gh/Sakura520-ux/sakura-music@ota-v1.0.16/ota-mobile.json",
+        "https://testingcf.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.16/ota-mobile.json",
+        "https://gcore.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.16/ota-mobile.json",
+        "https://cdn.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.16/ota-mobile.json",
+        "https://fastly.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.16/ota-mobile.json"
+      ],
+      "minNativeVersion": "1.0.16",
+      "sha256": "41ec30b9d519c71649d7b17cc1890907695a9a986831dad32a5802fad9c760f5",
+      "size": 531928
+    }
+  },
+  "force": true,
+  "sourcesVersion": "1.0.16-core",
+  "sources": [],
+  "notes": "1. 手机版全新上线原生桌面悬浮歌词：全透明无黑框极简高对比白字阴影，支持切回桌面或刷其他应用同步看词；可上下自由拖动记位，轻点浮出迷你播控胶囊（上一曲/暂停/下一曲/调字号/锁定穿透/关闭），支持锁定后触摸完全穿透；2. 手机版全新上线状态栏/下拉任务栏与锁屏媒体播放浮窗：接入 Android 原生 MediaStyle 与 MediaSession 前台音乐保活服务，带高清专辑封面、上一首/播放暂停/下一首/开关或解锁桌面歌词快捷按钮，同步支持锁屏控歌与蓝牙耳机按键；3. 全屏播放页底部快捷栏新增「词」按钮，设置页新增桌面歌词开关、解锁位置与通知权限快捷入口；4. 本次包含 Android 原生新功能，手机打开后自动在软件内覆盖升级。"
+}
