@@ -1065,10 +1065,10 @@
         const repo = gh[2].replace(/\.git$/i, "");
         const relJson = `https://github.com/${owner}/${repo}/releases/latest/download/update.json`;
         const ts = Date.now();
-        // 先读 jsDelivr 实时版本列表 API，精准拿到最新版本号并直拉零缓存的不可变 @ota-vX.Y.Z 路径
+        // 1. 尝试读 jsDelivr 版本索引（国内部分网络可能慢，仅 3.5 秒超时不阻塞）
         let latestTagVer = "";
         try {
-          const pkgRes = await nativeRequest(`https://data.jsdelivr.com/v1/packages/gh/${owner}/${repo}`, { timeout: 6000 });
+          const pkgRes = await nativeRequest(`https://data.jsdelivr.com/v1/packages/gh/${owner}/${repo}`, { timeout: 3500 });
           const pkgMeta = parseJsonLoose(pkgRes.data);
           const vers = Array.isArray(pkgMeta?.versions) ? pkgMeta.versions.map((x) => String(x?.version || "")).filter(Boolean) : [];
           if (vers.length) {
@@ -1077,44 +1077,100 @@
           }
         } catch (_) {}
 
-        const candidates = [
-          ...(latestTagVer ? MOBILE_CDN_HOSTS.map((h) => `${h}/gh/${owner}/${repo}@ota-v${latestTagVer}/update.json`) : []),
-          ...MOBILE_CDN_HOSTS.map((h) => `${h}/gh/${owner}/${repo}@ota-dist/update.json?_t=${ts}`),
-          `${relJson}?_t=${ts}`,
-        ];
-        const hits = [];
-        const bestUj = await new Promise((resolve) => {
-          let pending = candidates.length;
-          let done = false;
-          let settleTimer = null;
-          const finish = () => {
-            if (done) return;
-            done = true;
-            clearTimeout(settleTimer);
-            if (!hits.length) return resolve(null);
-            hits.sort((a, b) => compareVer(b.version, a.version));
-            resolve(hits[0]);
-          };
-          candidates.forEach((u) => {
-            nativeRequest(u, { timeout: 8000 })
-              .then((r) => {
-                if (r.status < 200 || r.status >= 300) return;
-                const uj = parseJsonLoose(r.data);
-                if (uj && (uj.version || uj.ota)) {
-                  hits.push(uj);
-                  if (latestTagVer && compareVer(uj.version, latestTagVer) >= 0) {
-                    finish();
-                  } else if (!settleTimer) {
-                    settleTimer = setTimeout(finish, 1800);
+        // 2. 国内免 VPN 零缓存顺位版本探针：直接走商业 CDN 探测不可变 @ota-vX.Y.Z（彻底绕过 data.jsdelivr.com 被墙与 @ota-dist 边缘旧缓存！）
+        const genProbeVers = (baseVer) => {
+          const p = String(baseVer || "1.0.0").replace(/^v/i, "").split(".").map((n) => parseInt(n, 10) || 0);
+          const maj = p[0] || 1, min = p[1] || 0, pat = p[2] || 0;
+          return [
+            `${maj}.${min}.${pat + 1}`,
+            `${maj}.${min}.${pat + 2}`,
+            `${maj}.${min}.${pat + 3}`,
+            `${maj}.${min + 1}.0`,
+          ];
+        };
+        const fetchImmutableVer = async (verStr) => {
+          const hosts = MOBILE_CDN_HOSTS.slice(0, 3);
+          return await new Promise((resolve) => {
+            let left = hosts.length;
+            let settled = false;
+            hosts.forEach((h) => {
+              nativeRequest(`${h}/gh/${owner}/${repo}@ota-v${verStr}/update.json`, { timeout: 5000 })
+                .then((r) => {
+                  if (settled || r.status < 200 || r.status >= 300) return;
+                  const uj = parseJsonLoose(r.data);
+                  if (uj && (uj.version || uj.ota)) {
+                    settled = true;
+                    resolve(uj);
                   }
-                }
-              })
-              .catch(() => {})
-              .finally(() => {
-                if (--pending === 0) finish();
-              });
+                })
+                .catch(() => {})
+                .finally(() => {
+                  if (--left === 0 && !settled) resolve(null);
+                });
+            });
           });
-        });
+        };
+
+        const probeSeeds = new Set(genProbeVers(effectiveVer));
+        if (latestTagVer && compareVer(latestTagVer, effectiveVer) > 0) probeSeeds.add(latestTagVer);
+        const probeHits = (await Promise.all([...probeSeeds].map((v) => fetchImmutableVer(v)))).filter(Boolean);
+        let bestUj = null;
+        if (probeHits.length) {
+          probeHits.sort((a, b) => compareVer(b.version, a.version));
+          bestUj = probeHits[0];
+          // 若跨多版本升级，顺延继续向前探查直到无更新版本
+          for (let step = 0; step < 3 && bestUj?.version; step++) {
+            const nextSeeds = genProbeVers(bestUj.version).filter((v) => !probeSeeds.has(v));
+            nextSeeds.forEach((v) => probeSeeds.add(v));
+            const more = (await Promise.all(nextSeeds.map((v) => fetchImmutableVer(v)))).filter(Boolean);
+            if (!more.length) break;
+            more.sort((a, b) => compareVer(b.version, a.version));
+            if (compareVer(more[0].version, bestUj.version) > 0) bestUj = more[0];
+            else break;
+          }
+        }
+
+        // 3. 若顺位探针未发现新版，再兜底并发查询 @ota-dist 与 GitHub Release 直链
+        if (!bestUj) {
+          const candidates = [
+            ...(latestTagVer ? MOBILE_CDN_HOSTS.map((h) => `${h}/gh/${owner}/${repo}@ota-v${latestTagVer}/update.json`) : []),
+            ...MOBILE_CDN_HOSTS.map((h) => `${h}/gh/${owner}/${repo}@ota-dist/update.json?_t=${ts}`),
+            `${relJson}?_t=${ts}`,
+          ];
+          const hits = [];
+          bestUj = await new Promise((resolve) => {
+            let pending = candidates.length;
+            let done = false;
+            let settleTimer = null;
+            const finish = () => {
+              if (done) return;
+              done = true;
+              clearTimeout(settleTimer);
+              if (!hits.length) return resolve(null);
+              hits.sort((a, b) => compareVer(b.version, a.version));
+              resolve(hits[0]);
+            };
+            candidates.forEach((u) => {
+              nativeRequest(u, { timeout: 8000 })
+                .then((r) => {
+                  if (r.status < 200 || r.status >= 300) return;
+                  const uj = parseJsonLoose(r.data);
+                  if (uj && (uj.version || uj.ota)) {
+                    hits.push(uj);
+                    if (latestTagVer && compareVer(uj.version, latestTagVer) >= 0) {
+                      finish();
+                    } else if (!settleTimer) {
+                      settleTimer = setTimeout(finish, 1800);
+                    }
+                  }
+                })
+                .catch(() => {})
+                .finally(() => {
+                  if (--pending === 0) finish();
+                });
+            });
+          });
+        }
 
         if (bestUj) {
           if (bestUj?.sources?.length) await syncRemoteSourcesMobile(bestUj.sources, bestUj.sourcesVersion || bestUj.version);

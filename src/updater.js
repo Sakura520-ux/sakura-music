@@ -156,7 +156,7 @@ function resolveDownloadUrl(rawUrl, feedUrl) {
   }
 }
 
-async function fetchUpdateManifest(feedUrl) {
+async function fetchUpdateManifest(feedUrl, currentVer = "1.0.0") {
   const raw = String(feedUrl || "").trim();
   if (!raw) throw new Error("尚未配置更新推送地址");
 
@@ -167,16 +167,69 @@ async function fetchUpdateManifest(feedUrl) {
     const repo = (ghRepoMatch ? ghRepoMatch[2] : raw.match(/repos\/([^/]+)\/([^/]+)/i)?.[2] || "").replace(/\.git$/i, "");
     const releaseLatestJson = `https://github.com/${owner}/${repo}/releases/latest/download/update.json`;
     const ts = Date.now();
-    // 优先通过 jsDelivr 实时版本列表 API 拿到最新版本号，直接拼接不可变 @ota-vX.Y.Z 路径彻底消除 CDN 旧缓存！
+    // 1. 尝试读 jsDelivr 版本索引（3.5 秒超时不阻塞）
     let latestTagVer = "";
     try {
-      const pkgMeta = await smartFetchJson(`https://data.jsdelivr.com/v1/packages/gh/${owner}/${repo}`, 5500);
+      const pkgMeta = await smartFetchJson(`https://data.jsdelivr.com/v1/packages/gh/${owner}/${repo}`, 3500);
       const vers = Array.isArray(pkgMeta?.versions) ? pkgMeta.versions.map((x) => String(x?.version || "")).filter(Boolean) : [];
       if (vers.length) {
         vers.sort((a, b) => compareVersions(b, a));
         latestTagVer = normalizeVersion(vers[0]);
       }
     } catch (_) {}
+
+    // 2. 免 VPN 商业 CDN 零缓存顺位版本秒探（绕过 data.jsdelivr.com 缓存与 @ota-dist 边缘旧缓存）
+    const genProbeVers = (baseVer) => {
+      const p = normalizeVersion(baseVer).split(".").map((n) => parseInt(n, 10) || 0);
+      const maj = p[0] || 1, min = p[1] || 0, pat = p[2] || 0;
+      return [
+        `${maj}.${min}.${pat + 1}`,
+        `${maj}.${min}.${pat + 2}`,
+        `${maj}.${min}.${pat + 3}`,
+        `${maj}.${min + 1}.0`,
+      ];
+    };
+    const fetchImmutableManifest = async (verStr) => {
+      const hosts = CDN_HOSTS.slice(0, 3);
+      return await new Promise((resolve) => {
+        let left = hosts.length;
+        let settled = false;
+        hosts.forEach((h) => {
+          smartFetchJson(`${h}/gh/${owner}/${repo}@ota-v${verStr}/update.json`, 5000)
+            .then((obj) => {
+              if (settled) return;
+              const parsed = parseManifestObject(obj, releaseLatestJson);
+              if (parsed && parsed.version) {
+                settled = true;
+                resolve(parsed);
+              }
+            })
+            .catch(() => {})
+            .finally(() => {
+              if (--left === 0 && !settled) resolve(null);
+            });
+        });
+      });
+    };
+
+    const baseCur = normalizeVersion(currentVer || "1.0.0");
+    const probeSeeds = new Set(genProbeVers(baseCur));
+    if (latestTagVer && compareVersions(latestTagVer, baseCur) > 0) probeSeeds.add(latestTagVer);
+    const probeHits = (await Promise.all([...probeSeeds].map((v) => fetchImmutableManifest(v)))).filter(Boolean);
+    if (probeHits.length) {
+      probeHits.sort((a, b) => compareVersions(b.version, a.version));
+      let top = probeHits[0];
+      for (let step = 0; step < 3 && top?.version; step++) {
+        const nextSeeds = genProbeVers(top.version).filter((v) => !probeSeeds.has(v));
+        nextSeeds.forEach((v) => probeSeeds.add(v));
+        const more = (await Promise.all(nextSeeds.map((v) => fetchImmutableManifest(v)))).filter(Boolean);
+        if (!more.length) break;
+        more.sort((a, b) => compareVersions(b.version, a.version));
+        if (compareVersions(more[0].version, top.version) > 0) top = more[0];
+        else break;
+      }
+      return top;
+    }
 
     const candidates = [
       ...(latestTagVer ? CDN_HOSTS.map((h) => `${h}/gh/${owner}/${repo}@ota-v${latestTagVer}/update.json`) : []),
@@ -604,7 +657,7 @@ class LiveUpdater {
     }
 
     try {
-      const manifest = await fetchUpdateManifest(feedUrl);
+      const manifest = await fetchUpdateManifest(feedUrl, this.getEffectiveVersion());
       // 若远端清单包含你推送的音源列表，静默热更新音源（无需升级软件版本，普通用户完全无感）
       let sourcesSyncResult = null;
       if (Array.isArray(manifest.sources) && manifest.sources.length && typeof this.onSourcesPush === "function") {
