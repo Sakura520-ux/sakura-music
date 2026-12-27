@@ -1,0 +1,56 @@
+{
+  "version": "1.0.17",
+  "pubDate": "2026-12-27T14:50:08.219Z",
+  "file": "Sakura-Setup-1.0.17.exe",
+  "downloadUrl": "https://github.com/Sakura520-ux/sakura-music/releases/download/v1.0.17/Sakura-Setup-1.0.17.exe",
+  "cnDownloadUrl": "",
+  "size": 83321163,
+  "sha256": "965aff3c7d5ee3b620672b2732ff1ee8498b67f16f1716e9c5b66e933be167ba",
+  "androidFile": "Sakura-1.0.17.apk",
+  "androidDownloadUrl": "https://github.com/Sakura520-ux/sakura-music/releases/download/v1.0.17/Sakura-1.0.17.apk",
+  "cnAndroidDownloadUrl": "",
+  "androidCdnUrls": [
+    "https://jsdelivr.b-cdn.net/gh/Sakura520-ux/sakura-music@ota-v1.0.17/Sakura-latest.apk",
+    "https://testingcf.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.17/Sakura-latest.apk",
+    "https://gcore.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.17/Sakura-latest.apk",
+    "https://cdn.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.17/Sakura-latest.apk",
+    "https://fastly.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.17/Sakura-latest.apk"
+  ],
+  "androidSize": 3483664,
+  "androidSha256": "e3637a25428f87c345447a0f8ca842ffdd8a9d403a324f8853931131021005fa",
+  "ota": {
+    "webVersion": "1.0.17",
+    "minNativeVersion": "1.0.16",
+    "cdnRef": "ota-v1.0.17",
+    "desktop": {
+      "url": "https://github.com/Sakura520-ux/sakura-music/releases/download/v1.0.17/ota-desktop.json",
+      "cdnUrls": [
+        "https://jsdelivr.b-cdn.net/gh/Sakura520-ux/sakura-music@ota-v1.0.17/ota-desktop.json",
+        "https://testingcf.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.17/ota-desktop.json",
+        "https://gcore.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.17/ota-desktop.json",
+        "https://cdn.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.17/ota-desktop.json",
+        "https://fastly.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.17/ota-desktop.json"
+      ],
+      "minNativeVersion": "1.0.11",
+      "sha256": "b2ae1ca8a824ba7185fa3993b2552261049f5953ca7c61e129a10408cbf5e9d9",
+      "size": 415338
+    },
+    "mobile": {
+      "url": "https://github.com/Sakura520-ux/sakura-music/releases/download/v1.0.17/ota-mobile.json",
+      "cdnUrls": [
+        "https://jsdelivr.b-cdn.net/gh/Sakura520-ux/sakura-music@ota-v1.0.17/ota-mobile.json",
+        "https://testingcf.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.17/ota-mobile.json",
+        "https://gcore.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.17/ota-mobile.json",
+        "https://cdn.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.17/ota-mobile.json",
+        "https://fastly.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.17/ota-mobile.json"
+      ],
+      "minNativeVersion": "1.0.16",
+      "sha256": "8f1b1eff8515e5cde7d5c59857e2fc0f4f6fe0fc721cfb8a63e7eec04a2b7545",
+      "size": 533401
+    }
+  },
+  "force": true,
+  "sourcesVersion": "1.0.17-core",
+  "sources": [],
+  "notes": "1. 彻底解决国内不开 VPN 收不到新版本推送的问题：电脑与手机双端新增「国内商业 CDN 不可变版本顺位秒探引擎」，直接零缓存探测下一顺位版本，彻底绕开 data.jsdelivr.com 延迟与 @ota-dist 边缘旧缓存，新版本发布 1 秒必达；2. 完整包含手机原生桌面悬浮歌词（透明无黑框、可拖动、轻点切歌/缩放/锁定穿透）与状态栏/下拉任务栏/锁屏媒体控制浮窗（上一曲/暂停/下一曲/解锁歌词 + 后台保活）。"
+}
