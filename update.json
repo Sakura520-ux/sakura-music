@@ -1,0 +1,56 @@
+{
+  "version": "1.0.19",
+  "pubDate": "2026-12-28T13:24:08.729Z",
+  "file": "Sakura-Setup-1.0.19.exe",
+  "downloadUrl": "https://github.com/Sakura520-ux/sakura-music/releases/download/v1.0.19/Sakura-Setup-1.0.19.exe",
+  "cnDownloadUrl": "",
+  "size": 83322032,
+  "sha256": "73e2d71a0de7d09c4ef994dd1e2f4e88564896edfa1cdeb77bdf380817de2a3a",
+  "androidFile": "Sakura-1.0.19.apk",
+  "androidDownloadUrl": "https://github.com/Sakura520-ux/sakura-music/releases/download/v1.0.19/Sakura-1.0.19.apk",
+  "cnAndroidDownloadUrl": "",
+  "androidCdnUrls": [
+    "https://jsdelivr.b-cdn.net/gh/Sakura520-ux/sakura-music@ota-v1.0.19/Sakura-latest.apk",
+    "https://testingcf.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.19/Sakura-latest.apk",
+    "https://gcore.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.19/Sakura-latest.apk",
+    "https://cdn.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.19/Sakura-latest.apk",
+    "https://fastly.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.19/Sakura-latest.apk"
+  ],
+  "androidSize": 3487218,
+  "androidSha256": "7bba8749d4cf1b7c9aff90293622121fd86ad876913e64770bb17b7cb6019e47",
+  "ota": {
+    "webVersion": "1.0.19",
+    "minNativeVersion": "1.0.18",
+    "cdnRef": "ota-v1.0.19",
+    "desktop": {
+      "url": "https://github.com/Sakura520-ux/sakura-music/releases/download/v1.0.19/ota-desktop.json",
+      "cdnUrls": [
+        "https://jsdelivr.b-cdn.net/gh/Sakura520-ux/sakura-music@ota-v1.0.19/ota-desktop.json",
+        "https://testingcf.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.19/ota-desktop.json",
+        "https://gcore.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.19/ota-desktop.json",
+        "https://cdn.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.19/ota-desktop.json",
+        "https://fastly.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.19/ota-desktop.json"
+      ],
+      "minNativeVersion": "1.0.11",
+      "sha256": "4ea762f326366a2ff33b7e07d1ef5d72a2fc84d60c15e77d2eb579895b7d2aa7",
+      "size": 544620
+    },
+    "mobile": {
+      "url": "https://github.com/Sakura520-ux/sakura-music/releases/download/v1.0.19/ota-mobile.json",
+      "cdnUrls": [
+        "https://jsdelivr.b-cdn.net/gh/Sakura520-ux/sakura-music@ota-v1.0.19/ota-mobile.json",
+        "https://testingcf.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.19/ota-mobile.json",
+        "https://gcore.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.19/ota-mobile.json",
+        "https://cdn.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.19/ota-mobile.json",
+        "https://fastly.jsdelivr.net/gh/Sakura520-ux/sakura-music@ota-v1.0.19/ota-mobile.json"
+      ],
+      "minNativeVersion": "1.0.18",
+      "sha256": "58c5bce0bc83241fdd0c4eba4aeb4f06ec8e426dbdb3cc94616b7a30fae0b344",
+      "size": 664364
+    }
+  },
+  "force": true,
+  "sourcesVersion": "1.0.19-core",
+  "sources": [],
+  "notes": "1. 彻底修复近期音乐频繁播放失败与卡顿问题：重排全平台 93 条音源后端，将实测 0.1~1.5 秒可用的黄金高速无损线路（酷我手机版/车机版、网易云 HYWmusic、QQ vkeys旧版）全部置顶，超时僵尸接口自动冷却跳过；2. 彻底拦截网易云 outer/url 404 假链与 QQ 404/RS02 30秒试听链接，遇到失效自动秒降音质或无缝切酷我无损；3. 本次支持电脑与手机双端软件内 1 秒免重装无感热更新黄金音源，打开软件即生效。"
+}
