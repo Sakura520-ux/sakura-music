@@ -367,14 +367,16 @@
     }
   }
 
-  // 音频可用性极速校验：仅对存在 11 秒试听音的酷我直链发超短 HEAD 轻量校验，其他稳定直链 0ms 瞬放行
+  // 音频可用性极速校验：拦截 163 outer 404 假链、QQ 30秒试听/404 与酷我 11 秒试听提示音
   async function probeAudioUrlValid(targetUrl, expectedDuration = 0) {
     if (!/^https?:\/\//i.test(targetUrl) || /\.html?(\?|$)/i.test(targetUrl)) return false;
-    if (!/kuwo\.cn|sycdn\.kuwo|kwcdn/i.test(targetUrl)) return true;
+    if (/music\.163\.com\/song\/media\/outer\/url/i.test(targetUrl)) return false;
+    if (/\/RS02[0-9A-Za-z]+\.(mp3|m4a)/i.test(targetUrl)) return false;
+    if (!/kuwo\.cn|sycdn\.kuwo|kwcdn|qqmusic\.qq\.com|tc\.qq\.com/i.test(targetUrl)) return true;
     try {
       const r = await nativeRequest(targetUrl, {
         method: "HEAD",
-        timeout: 1100,
+        timeout: 1400,
       });
       if (r.status < 200 || r.status >= 300) return false;
       const hdrs = {};
@@ -383,9 +385,9 @@
       if (ct.includes("text/html") || ct.includes("application/json") || ct.includes("text/plain")) return false;
       const totalBytes = Number(hdrs["content-length"] || 0);
       if (totalBytes > 0) {
-        // 酷我 11 秒试听提示音通常为 160~195KB，仅拦截明显残缺试听音，绝不误杀正常短曲/128k 全曲
+        // 拦截酷我 11 秒试听提示音（约 181KB）与 QQ 30 秒残缺试听，绝不误杀正常曲目
         const dur = Number(expectedDuration) || 0;
-        const minBytes = dur >= 90 ? 320000 : 210000;
+        const minBytes = dur >= 90 ? 480000 : 210000;
         if (totalBytes < minBytes) return false;
       }
       return true;
@@ -701,21 +703,38 @@
   function ensureManagedReady() {
     if (initPromise) return initPromise;
     initPromise = (async () => {
-      // 1. 优先加载远端热推送下来的最新加密缓存
-      const cachedB64 = localStorage.getItem(STORAGE_VAULT_KEY);
-      if (cachedB64) {
-        const payload = await decryptVaultBytes(b64ToU8(cachedB64));
-        if ((await mountVaultPayload(payload)) > 0) return;
-      }
-      // 2. 加载内置加密 core-audio.bin
+      const candidates = [];
+      const pushIfValid = async (bytes, priority) => {
+        if (!bytes || bytes.length < 32) return;
+        const payload = await decryptVaultBytes(bytes);
+        if (payload && Array.isArray(payload.sources) && payload.sources.length) {
+          const ts = Date.parse(payload.updatedAt || "") || 0;
+          candidates.push({ payload, ts, priority });
+        }
+      };
+      // 1. 优先检测 OTA 热更带入的最新加密音源包 ./core-audio.b64
       try {
-        const resp = await fetch("./core-audio.bin");
-        if (resp.ok) {
-          const buf = new Uint8Array(await resp.arrayBuffer());
-          const payload = await decryptVaultBytes(buf);
-          await mountVaultPayload(payload);
+        const b64Resp = await fetch("./core-audio.b64");
+        if (b64Resp.ok) {
+          const txt = (await b64Resp.text()).trim();
+          if (txt && !txt.startsWith("<")) await pushIfValid(b64ToU8(txt), 3);
         }
       } catch (_) {}
+      // 2. 检测远端热推送本地缓存
+      try {
+        const cachedB64 = localStorage.getItem(STORAGE_VAULT_KEY);
+        if (cachedB64) await pushIfValid(b64ToU8(cachedB64), 2);
+      } catch (_) {}
+      // 3. 检测安装包内置加密 core-audio.bin
+      try {
+        const resp = await fetch("./core-audio.bin");
+        if (resp.ok) await pushIfValid(new Uint8Array(await resp.arrayBuffer()), 1);
+      } catch (_) {}
+
+      candidates.sort((a, b) => (b.ts - a.ts) || (b.priority - a.priority));
+      for (const c of candidates) {
+        if ((await mountVaultPayload(c.payload)) > 0) return;
+      }
     })();
     return initPromise;
   }
@@ -831,7 +850,7 @@
         const cleanTitle = stripTitleParens(song.title) || song.title;
         const firstArtist = String(song.artist || "").split(/[\/,、&]/)[0].trim();
         const q = firstArtist && !/未知歌手|本地音频/.test(firstArtist) ? `${cleanTitle} ${firstArtist}` : cleanTitle;
-        const others = ["tx", "wy", "kw", "kg"].filter((k) => k !== originSk);
+        const others = ["kw", "wy", "tx", "kg"].filter((k) => k !== originSk);
         const tasks = others.map((sk) => async () => {
           const insts = managedInstances
             .filter((i) => i.sourceKeys.includes(sk))

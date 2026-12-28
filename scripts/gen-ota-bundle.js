@@ -36,6 +36,13 @@ function buildDesktopOta() {
       fileHashes[name] = sha256Buffer(Buffer.from(text, "utf8"));
     }
   }
+  // 附带最新加密托管音源密文（AES-256-GCM Base64），电脑端免重装 EXE 秒级热更新黄金线路
+  const vaultBin = path.join(rootDir, "assets", "core-audio.bin");
+  if (fs.existsSync(vaultBin)) {
+    const b64 = fs.readFileSync(vaultBin).toString("base64");
+    files["core-audio.b64"] = b64;
+    fileHashes["core-audio.b64"] = sha256Buffer(Buffer.from(b64, "utf8"));
+  }
   const bundle = {
     schema: 1,
     platform: "desktop",
@@ -81,6 +88,13 @@ function buildMobileOta() {
       files[name] = text;
       fileHashes[name] = sha256Buffer(Buffer.from(text, "utf8"));
     }
+  }
+  // 附带最新加密托管音源密文（AES-256-GCM Base64），手机端免重装 APK 1 秒无感热更新黄金线路
+  const mobVaultBin = path.join(rootDir, "assets", "core-audio.bin");
+  if (fs.existsSync(mobVaultBin)) {
+    const b64 = fs.readFileSync(mobVaultBin).toString("base64");
+    files["core-audio.b64"] = b64;
+    fileHashes["core-audio.b64"] = sha256Buffer(Buffer.from(b64, "utf8"));
   }
   const bundle = {
     schema: 1,

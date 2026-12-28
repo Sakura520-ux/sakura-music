@@ -82,12 +82,18 @@ function fixImg(url) {
 }
 
 function probeAudioUrlValid(targetUrl, headers = {}, expectedDuration = 0, redirectsLeft = 3) {
-  // 非酷我平台有效 HTTPS 音频直链跳过多余二次探测握手，切歌延迟直降 1~3 秒
-  if (
-    /^https?:\/\//i.test(targetUrl) &&
-    !/kuwo\.cn|sycdn\.kuwo|kwcdn/i.test(targetUrl) &&
-    !/\.html?(\?|$)/i.test(targetUrl)
-  ) {
+  if (!/^https?:\/\//i.test(targetUrl) || /\.html?(\?|$)/i.test(targetUrl)) {
+    return Promise.resolve(false);
+  }
+  // 直接拦截网易云外链 404 假跳转与 QQ 音乐 RS02 30 秒试听链接
+  if (/music\.163\.com\/song\/media\/outer\/url/i.test(targetUrl)) {
+    return Promise.resolve(false);
+  }
+  if (/\/RS02[0-9A-Za-z]+\.(mp3|m4a)/i.test(targetUrl)) {
+    return Promise.resolve(false);
+  }
+  // 网易云 m701/m801 等直连音频 CDN 稳定可靠跳过二次探测；酷我与 QQ 音乐直链做极速 1.8s 真实状态校验拦截 404 与 11 秒试听
+  if (!/kuwo\.cn|sycdn\.kuwo|kwcdn|qqmusic\.qq\.com|tc\.qq\.com/i.test(targetUrl)) {
     return Promise.resolve(true);
   }
   return new Promise((resolve) => {
@@ -108,7 +114,7 @@ function probeAudioUrlValid(targetUrl, headers = {}, expectedDuration = 0, redir
           },
           headers || {}
         ),
-        timeout: 2200,
+        timeout: 1800,
       },
       (res) => {
         const code = res.statusCode || 0;
@@ -714,14 +720,33 @@ class PluginManager {
   }
 
   async _loadManagedSources() {
-    // 优先加载远端热推送下来的最新加密托管包；若无则加载安装包内置加密托管包
-    const candidates = [this.managedCacheFile, this.builtinVaultPath];
-    for (const fp of candidates) {
-      if (!fp || !fs.existsSync(fp)) continue;
+    // 自动对比远端缓存、OTA 热更新加密音源包与安装包内置加密包，优先挂载最新一份
+    const otaVaultB64Path = path.join(this.userDataDir, "ota-renderer", "core-audio.b64");
+    const parsedList = [];
+    const tryPush = (buf, priority) => {
+      if (!buf) return;
+      const payload = decryptVaultPayload(buf);
+      if (payload && Array.isArray(payload.sources) && payload.sources.length) {
+        const ts = Date.parse(payload.updatedAt || "") || 0;
+        parsedList.push({ payload, ts, priority });
+      }
+    };
+    if (fs.existsSync(otaVaultB64Path)) {
       try {
-        const buf = fs.readFileSync(fp);
-        const payload = decryptVaultPayload(buf);
-        const count = await this._mountManagedVaultData(payload);
+        const b64 = fs.readFileSync(otaVaultB64Path, "utf8").trim();
+        if (b64) tryPush(Buffer.from(b64, "base64"), 3);
+      } catch (_) {}
+    }
+    if (this.managedCacheFile && fs.existsSync(this.managedCacheFile)) {
+      try { tryPush(fs.readFileSync(this.managedCacheFile), 2); } catch (_) {}
+    }
+    if (this.builtinVaultPath && fs.existsSync(this.builtinVaultPath)) {
+      try { tryPush(fs.readFileSync(this.builtinVaultPath), 1); } catch (_) {}
+    }
+    parsedList.sort((a, b) => (b.ts - a.ts) || (b.priority - a.priority));
+    for (const item of parsedList) {
+      try {
+        const count = await this._mountManagedVaultData(item.payload);
         if (count > 0) return count;
       } catch (_) {}
     }
@@ -1593,8 +1618,8 @@ class PluginManager {
       const mfHit = await this._raceFirstSuccess(mfTasks, errors, 3);
       if (mfHit) return cacheAndReturn(mfHit);
 
-      // 2B. 对 LX 用户脚本，切换其支持的其他曲库维度（tx/wy/kw/kg）后 3 路并发竞速
-      const otherPlatforms = ["tx", "wy", "kw", "kg"].filter((k) => k !== originLxSource);
+      // 2B. 对 LX 用户脚本，切换其支持的其他曲库维度（酷我/网易云/QQ/酷狗）后 3 路并发竞速
+      const otherPlatforms = ["kw", "wy", "tx", "kg"].filter((k) => k !== originLxSource);
       for (const sk of otherPlatforms) {
         const scriptsSupportingSk = orderedScripts.filter((e) => {
           const inst = this.instances.get(e.id);
@@ -1671,7 +1696,7 @@ class PluginManager {
     }
 
     // LX 脚本源：按该脚本声明支持的曲库键优先级精准匹配；若为单脚本轮换则避开当前底层曲库顺序顺延
-    let prefOrder = ["tx", "wy", "kw", "kg"].filter((k) => inst.sourceKeys.includes(k));
+    let prefOrder = ["kw", "wy", "tx", "kg"].filter((k) => inst.sourceKeys.includes(k));
     if (opts.rotateAfterLxSource && prefOrder.length > 1) {
       const idx = prefOrder.indexOf(opts.rotateAfterLxSource);
       if (idx >= 0) {
